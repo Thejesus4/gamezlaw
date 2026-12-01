@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GamezLaw v293 — Defense Practice Manager</title>
+<title>GamezLaw v294 — Defense Practice Manager</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -3717,7 +3717,7 @@ function _leadsKeyed(){ return !!(appData && appData.leadsKeyVersion===2); }
    URLs mean an old build never retires on its own. This fence cannot stop
    v208/v209 (they predate it), but from v212 on a build older than
    meta/minAppVersion refuses every save and says so on screen. */
-var APP_VERSION=293;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
+var APP_VERSION=294;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
 var _minAppVersionSeen=0;
 function _minAppVersionNeeded(){
   var a=Number(_minAppVersionSeen||0), b=Number((appData&&appData.minAppVersion)||0);
@@ -7530,6 +7530,32 @@ function calcPastDue(c){
   // eLaw-imported "Charged" figure too, so imported clients surface correctly.
   return Math.max(0, balanceDue(c));
 }
+/* v294 — Mario: payment letters said "(upcoming)" on installments already
+   missed and never said the client was behind. One block both billing letters
+   use, built from reconcilePlan() at the moment the letter opens, so the
+   wording follows the ledger instead of being frozen. Returns '' when current. */
+function _v294PastDueBlock(c){
+  var plan=(c&&Array.isArray(c.paymentPlan))?c.paymentPlan:[];
+  if(!plan.length) return '';
+  var r=reconcilePlan(c);
+  if(!r.missedCount||r.pastDueAmount<=0) return '';
+  var lines='';
+  plan.map(function(p,i){return {p:p||{},i:i,st:r.status[i]||{}};})
+    .filter(function(x){return x.st.missed;})
+    .sort(function(a,b){return String(a.p.date||'')<String(b.p.date||'')?-1:1;})
+    .forEach(function(x){
+      var part=x.st.remaining<(x.p.amount||0);
+      lines+='  '+fmtDate(x.p.date)+'   '+fmtMoney(x.st.remaining)+(part?' (balance of '+fmtMoney(x.p.amount)+' payment)':'')+'\n';
+    });
+  var catchUp=r.pastDueAmount+(r.nextDueDate?r.nextDueAmount:0);
+  return 'PAST DUE:\n\n'
+    +'Our records show '+r.missedCount+' missed payment'+(r.missedCount>1?'s':'')+' totaling '+fmtMoney(r.pastDueAmount)+':\n\n'
+    +lines
+    +'\n  Amount Past Due:  '+fmtMoney(r.pastDueAmount)+'\n'
+    +(r.nextDueDate?'  Next Payment:     '+fmtMoney(r.nextDueAmount)+' due '+fmtDate(r.nextDueDate)+'\n'
+      +'  To Get Current:   '+fmtMoney(catchUp)+' by '+fmtDate(r.nextDueDate)+'\n':'')
+    +'\n';
+}
 function daysInSystem(c){
   var ts=c.createdAt||(c.id>1000000000000?c.id:null);
   if(!ts) return null;
@@ -8691,7 +8717,7 @@ function calcAge(dob){
 // ══════════════════════════════════════════════════════════
 //  NAVIGATION
 // ══════════════════════════════════════════════════════════
-const state = { view:'dashboard', currentClientId:null, calDate:new Date(TODAY.getFullYear(),TODAY.getMonth(),1), selectedTag:'General', searchQuery:'' };
+const state = { view:'dashboard', currentClientId:null, calDate:new Date(TODAY.getFullYear(),TODAY.getMonth(),1), selectedTag:'General', searchQuery:'', showAllClients:true };   /* v294 — Mario: never hide a client by default. Files with no pending case show with a grey label; "Hide no open case" is opt-in for this session only. */
 
 /* v213 — on a phone or iPad the top bar swipes sideways (see the <=1024px
    CSS). Keep the current tab visible in it, and fade the right edge only while
@@ -8781,6 +8807,25 @@ function animateLogoStagger(){
 // ══════════════════════════════════════════════════════════
 //  SIDEBAR
 // ══════════════════════════════════════════════════════════
+/* v294 — Mario, 2026-12-01: "some clients are missing." None were. v293 hides
+   files with no pending case from the list, but the letter bar and the letter
+   jump still counted them, so S and V lit up and then opened an empty list.
+   Every part of the Clients screen now asks this one question. */
+function _v294ListVisible(c){
+  if(!c) return false;
+  if(state.showClosedClients) return true;
+  if((c.status||'active')==='closed') return false;
+  if(state.showAllClients) return true;
+  return _v293Shown(c);
+}
+function _v294HiddenUnder(letter){
+  var L=String(letter||'').toUpperCase().charAt(0), n=0;
+  ((appData&&appData.clients)||[]).forEach(function(c){
+    if(!c||(c.status||'active')==='closed'||_v294ListVisible(c)) return;
+    if(getLastName(c.name).charAt(0).toUpperCase()===L) n++;
+  });
+  return n;
+}
 function renderSidebarClients(){
   const navBar=document.getElementById('alpha-nav-bar');
   if(!navBar){ 
@@ -8792,16 +8837,14 @@ function renderSidebarClients(){
   const active=appData.clients.filter(c=>{ var s=c.status||'active'; return s==='active'||s==='urgent'; });
   const postDisp=appData.clients.filter(c=>c.status==='post-disposition');
   // Build set of letters based on LAST name (bulletproof)
-  const letters=new Set((appData.clients||[]).filter(function(c){
-    return (c.status||'active')!=='closed';
-  }).map(c=>getLastName(c.name).charAt(0).toUpperCase()).filter(l=>/[A-Z]/.test(l)));
+  const letters=new Set((appData.clients||[]).filter(_v294ListVisible).map(c=>getLastName(c.name).charAt(0).toUpperCase()).filter(l=>/[A-Z]/.test(l)));
   const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
   const showClosed=state.showClosedClients||false;
   /* v204 — the bar read "CLIENTS:  CLIENTS  A B C…". #clientbar already has a
      static "Clients:" label in the markup (line ~835); this injected a second. */
   navBar.innerHTML=
     alphabet.map(l=>'<button class="alpha-btn'+(letters.has(l)?' has-clients':'')+'" onclick="jumpToLetter(\''+l+'\')" title="'+l+'">'+l+'</button>').join('')+
-    '<button onclick="state.showClosedClients=!state.showClosedClients;renderClientList();" style="margin-left:8px;font-size:10px;padding:2px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.2);background:'+(showClosed?'rgba(248,113,113,0.15)':'rgba(255,255,255,0.05)')+';color:'+(showClosed?'#f87171':'rgba(255,255,255,0.4)')+';cursor:pointer;white-space:nowrap;">'+(showClosed?'Hide Closed':'+ Closed')+'</button>'+_v293ListBtn();   /* v293 */
+    '<button onclick="state.showClosedClients=!state.showClosedClients;renderSidebarClients();renderClientList();" style="margin-left:8px;font-size:10px;padding:2px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.2);background:'+(showClosed?'rgba(248,113,113,0.15)':'rgba(255,255,255,0.05)')+';color:'+(showClosed?'#f87171':'rgba(255,255,255,0.4)')+';cursor:pointer;white-space:nowrap;">'+(showClosed?'Hide Closed':'+ Closed')+'</button>'+_v293ListBtn();   /* v293 */
 }
 
 // ══════════════════════════════════════════════════════════
@@ -9427,10 +9470,14 @@ function jumpToLetter(letter){
   // roster/list already groups. Old code used the last word of the name, which read the
   // FIRST name on comma-format entries (e.g. "Contreras, Jorge" → "Jorge" → J).
   const clients=appData.clients.filter(c=>{
-    if((c.status||'active')==='closed') return false;
+    if(!_v294ListVisible(c)) return false;   /* v294 — same rule as the list */
     return getLastName(c.name).charAt(0).toUpperCase()===letter.toUpperCase();
   });
-  if(!clients.length){ showToast('No active clients starting with '+letter); return; }
+  if(!clients.length){
+    var _hid=_v294HiddenUnder(letter);
+    if(_hid){ state.alphaFilter=letter; showView('clients'); state.alphaFilter=null; return; }   /* the empty list explains it */
+    showToast('No clients starting with '+letter); return;
+  }
   if(clients.length===1){
     showView('client-detail', clients[0].id);
     return;
@@ -10079,8 +10126,15 @@ function _emptyClientRow(baseCount, q, alphaLetter){
       +'<div style="font-size:11px;color:rgba(255,255,255,0.4);margin-top:4px;">If you did not type that, your browser autofilled the search box.</div>'
       +btn('Clear search','clearClientSearch()');
   } else if(alphaLetter && baseCount===0 && memCount>0){
-    inner='<div style="font-size:14px;color:var(--text);font-weight:600;">No clients under "'+escHtml(String(alphaLetter).toUpperCase())+'"</div>'
-      +btn('Show all clients','clearClientAlpha()');
+    var _hid=0; try{ _hid=_v294HiddenUnder(alphaLetter); }catch(e){}
+    var _L=escHtml(String(alphaLetter).toUpperCase());
+    inner=_hid
+      ? '<div style="font-size:14px;color:var(--text);font-weight:600;">No open cases under "'+_L+'"</div>'
+        +'<div style="font-size:12px;color:#4a9edd;margin-top:5px;">'+_hid+' file'+(_hid===1?'':'s')+' under "'+_L+'" '+(_hid===1?'has':'have')+' no pending case (finished, collections only, or test) and '+(_hid===1?'is':'are')+' hidden from this list.</div>'
+        +btn('Show '+(_hid===1?'it':'them'),'state.showAllClients=true;renderSidebarClients();renderClientList(\''+_L+'\')')
+        +' '+btn('Show all clients','clearClientAlpha()')
+      : '<div style="font-size:14px;color:var(--text);font-weight:600;">No clients under "'+_L+'"</div>'
+        +btn('Show all clients','clearClientAlpha()');
   } else if(memCount>0){
     /* Memory HAS clients but every one was filtered out and it wasn't the
        search or the alphabet. That should be impossible — say so loudly
@@ -15840,6 +15894,10 @@ var WHATSNEW_VERSIONS=[   /* future builds append {v:NNN, items:['...']} */
   '<b>Only live cases in the checks.</b> A file counts as live only while a case is still pending. Files where every case is finished drop out of the discovery, Axon and evaluation cards and the main Clients list. If money is still owed they read <b>Collections only</b> and stay in Finances. Search still finds everyone, and <b>+ No open case</b> on the Clients bar shows the rest.',
   'Mario: a new Dashboard card, <b>Confirm status</b>, lists pending cases with no court date ahead and none in six months. Tap <b>Still pending</b>, or <b>Review all</b> to set the disposition and date. Edit Case now has a <b>Disposition</b> box next to the status.',
   '<b>Communication Log</b> — the 📎 on an entry attaches a link (a SharePoint file, for example) to that entry. The <b>Case File</b> now always lists the newest document first.']}
+ ,{v:294, items:[
+  '<b>Payment letters show what is behind.</b> The Payment Plan Confirmation marks missed installments \u2717 PAST DUE instead of \u201cupcoming\u201d, adds a Past Due line to the summary, and lists each missed payment with the amount to get current. The Past Due Notice lists the missed payments too. Both are figured from Accounting the moment you open the letter.',
+  '<b>No client is hidden by default.</b> Files with no pending case (collections only, finished, test) show in the Clients list again with a grey label. <b>Hide no open case</b> narrows the list until you reload.',
+  '<b>Clients letter bar.</b> A letter lights up only when the list will show someone under it. If every file under a letter has no pending case, the list now says so and offers <b>Show them</b>, instead of reading \u201cNo clients\u201d as if files were gone.']}
 ];
 /* v261 — tap a NEW dot and it explains itself. One line each, same words as
    the card. The dot never opens the feature underneath. */
@@ -18523,6 +18581,8 @@ const LETTER_TEMPLATES = [
         +'  Total Charged:    '+fmtMoney(totalCharged(c))+'\n'
         +'  Total Paid:       '+fmtMoney(totalPaid(c))+'\n'
         +'  Balance Due:      '+fmtMoney(balanceDue(c))+'\n';
+      var _pd=_v294PastDueBlock(c);   /* v294 — missed installments, by date */
+      if(_pd) summary+='\n'+_pd.replace(/\n+$/,'\n');
       if(variant==='formal'){
         return 'Dear '+first+',\n\n'
           +'This is a formal notice regarding the outstanding balance on your account with the Law Office of J. Mario G\u00e1mez.'
@@ -18917,8 +18977,13 @@ J. Mario Gámez, Attorney at Law
         scheduleBlock='PAYMENT SCHEDULE:\n\n';
         var _reconPC=reconcilePlan(c);
         plan.forEach(function(p,i){
-          var _covered=(_reconPC.status[i]||{}).covered;
-          scheduleBlock+='  Payment '+(i+1)+':    '+fmtDate(p.date)+'   '+fmtMoney(p.amount)+(p.method?' — '+p.method:'')+(_covered?' ✓ PAID':' (upcoming)')+'\n';
+          scheduleBlock+='  Payment '+(i+1)+':    '+fmtDate(p.date)+'   '+fmtMoney(p.amount)+(p.method?' — '+p.method:'')+(function(st){
+            if(st.covered) return ' ✓ PAID';
+            if(st.missed) return ' ✗ PAST DUE'+(st.remaining<(p.amount||0)?' ('+fmtMoney(st.remaining)+' unpaid)':'');
+            if(st.grace) return ' (grace period)';
+            if(st.remaining<(p.amount||0)) return ' (partly paid — '+fmtMoney(st.remaining)+' left)';
+            return ' (upcoming)';
+          })(_reconPC.status[i]||{})+'\n';
         });
         scheduleBlock+='\n';
       } else if(planNote){
@@ -18926,18 +18991,23 @@ J. Mario Gámez, Attorney at Law
       } else {
         scheduleBlock='Please contact our office to confirm your payment plan terms.\n\n';
       }
+      var _pdBlock=_v294PastDueBlock(c);   /* v294 */
+      var _pdAmt=plan.length?reconcilePlan(c).pastDueAmount:0;
+      var _closing=_pdBlock
+        ?'Please get your account current as soon as you can. If something has come up and you cannot make these payments, call our office right away so we can talk about adjusting the schedule. If you have already made a payment that is not shown above, let us know so we can correct our records.'
+        :'We appreciate your commitment to maintaining your payment schedule. If you ever have difficulty making a payment or need to discuss an adjustment, please reach out to our office right away — we are always willing to work with you.';
       return `Dear ${getFirstName(c.name)},
 
-This letter confirms the payment plan arrangement for your legal representation with GÁMEZ LAW.
+This letter confirms the payment plan arrangement for your legal representation with GÁMEZ LAW${_pdBlock?' and gives you an updated accounting. Your account is currently behind':''}.
 
 ACCOUNT SUMMARY:
 
   Case Number:    ${c.caseNo||'TBD'}
   Total Fee:      ${fmtMoney(totalCharged(c))}
   Paid to Date:   ${fmtMoney(totalPaid(c))}
-  Balance Due:    ${fmtMoney(balanceDue(c))}
+  Balance Due:    ${fmtMoney(balanceDue(c))}${_pdAmt>0?'\n  Past Due:       '+fmtMoney(_pdAmt):''}
 
-${scheduleBlock}We appreciate your commitment to maintaining your payment schedule. If you ever have difficulty making a payment or need to discuss an adjustment, please reach out to our office right away — we are always willing to work with you.
+${_pdBlock}${scheduleBlock}${_closing}
 
 To make a payment: Square — https://square.link/u/UaQ5q8Qp or Zelle — (210) 240-9200
 
@@ -22079,7 +22149,7 @@ function _v293HiddenCount(){
 function _v293ListBtn(){
   var on=!!state.showAllClients, n=0; try{ n=_v293HiddenCount(); }catch(e){}
   if(!n&&!on) return '';
-  return '<button onclick="state.showAllClients=!state.showAllClients;renderClientList();" title="Files with no pending case: collections only, nothing open, test files" style="margin-left:6px;font-size:10px;padding:2px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.2);background:'+(on?'rgba(154,167,189,0.18)':'rgba(255,255,255,0.05)')+';color:'+(on?'#c8d6e8':'rgba(255,255,255,0.4)')+';cursor:pointer;white-space:nowrap;">'+(on?'Hide no open case':'+ No open case ('+n+')')+'</button>';
+  return '<button onclick="state.showAllClients=!state.showAllClients;renderSidebarClients();renderClientList();" title="Files with no pending case (collections only, nothing open, test files) still show by default, with a grey label. This button hides them until you reload." style="margin-left:6px;font-size:10px;padding:2px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.2);background:'+(on?'rgba(154,167,189,0.18)':'rgba(255,255,255,0.05)')+';color:'+(on?'#c8d6e8':'rgba(255,255,255,0.4)')+';cursor:pointer;white-space:nowrap;">'+(on?'Hide no open case':'Showing open cases only \u2014 show all ('+n+')')+'</button>';
 }
 /* ── Edit Case: disposition ── */
 function _v293DispOpts(cur){
