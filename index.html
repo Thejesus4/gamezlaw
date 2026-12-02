@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GamezLaw v295 — Defense Practice Manager</title>
+<title>GamezLaw v296 — Defense Practice Manager</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -3717,7 +3717,7 @@ function _leadsKeyed(){ return !!(appData && appData.leadsKeyVersion===2); }
    URLs mean an old build never retires on its own. This fence cannot stop
    v208/v209 (they predate it), but from v212 on a build older than
    meta/minAppVersion refuses every save and says so on screen. */
-var APP_VERSION=295;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
+var APP_VERSION=296;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
 var _minAppVersionSeen=0;
 function _minAppVersionNeeded(){
   var a=Number(_minAppVersionSeen||0), b=Number((appData&&appData.minAppVersion)||0);
@@ -15702,6 +15702,11 @@ function _v255Scan(){
   var rows=[];
   (appData.clients||[]).forEach(function(c){
     if(!c) return;
+    /* v296 — only files still being worked: every 12/02 hit was a closed
+       eLaw import with a pre-area-code 7-digit number. 'resolved' (Closed —
+       collecting) stays in: Claudia still calls them about payments. */
+    var _cst=String(c.status||'').toLowerCase();
+    if(_cst==='closed'||_cst==='archived') return;
     var bad=[], st=_v255SsnState(c), p2d='';
     if(c.phone && !_v247PhoneShaped(c.phone)) bad.push({f:'Primary phone', why:_v247Why(c.phone), act:''});
     if(c.phone2 && !_v247PhoneShaped(c.phone2)){
