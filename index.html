@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GamezLaw v294 — Defense Practice Manager</title>
+<title>GamezLaw v295 — Defense Practice Manager</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -3717,7 +3717,7 @@ function _leadsKeyed(){ return !!(appData && appData.leadsKeyVersion===2); }
    URLs mean an old build never retires on its own. This fence cannot stop
    v208/v209 (they predate it), but from v212 on a build older than
    meta/minAppVersion refuses every save and says so on screen. */
-var APP_VERSION=294;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
+var APP_VERSION=295;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
 var _minAppVersionSeen=0;
 function _minAppVersionNeeded(){
   var a=Number(_minAppVersionSeen||0), b=Number((appData&&appData.minAppVersion)||0);
@@ -4231,6 +4231,7 @@ async function refreshFromCloud(){
     // The startup query only returns active clients; keep any archived/closed files
     // already loaded this session (e.g. Closed Files tab open) so they don't vanish on refresh.
     var _haveIds=new Set(d.clients.map(function(c){return c.id;}));
+    var _v295Before=new Map((appData.clients||[]).map(function(c){ return [c.id,c]; }));   /* v295 roster check */
     (appData.clients||[]).forEach(function(c){ if(c && c.activeLoad===0 && !_haveIds.has(c.id)){ d.clients.push(c); } });
     /* v198 — this guard used to protect `courts` and nothing else. Had it
        covered leads and the task arrays, the 2026-09-09 wipe was impossible.
@@ -4271,6 +4272,7 @@ async function refreshFromCloud(){
     setSyncStatus('ok','Synced ✓');
     try{ _sinceLastSeenCheck(); }catch(e){}   /* v223 */
     _logLoad({event:'applied', total:(appData.clients||[]).length});
+    try{ _v295RosterCheck(_haveIds,_v295Before); }catch(e){ console.error('v295 roster check failed',e); }
     try{ _repaintCurrentView(); }catch(e){ console.warn('v201 repaint failed',e); }
   }
   else {
@@ -8807,6 +8809,105 @@ function animateLogoStagger(){
 // ══════════════════════════════════════════════════════════
 //  SIDEBAR
 // ══════════════════════════════════════════════════════════
+/* ══════════════════════════════════════════════════════════════════════
+   ⛔ RULE C1 — NO CLIENT EVER DISAPPEARS QUIETLY   (v295, 2026-12-02)
+
+   The Clients list shows EVERY non-closed client unless Mario turns on a
+   filter himself in this session (search, a letter, "Hide no open case").
+   Filters reset on reload. Nothing hides a client by default — not a "clean
+   up" pass, not a "live cases only" view, not a status rule.
+
+   Why this exists: 2026-09-11 the list went blank (autofilled search box);
+   2026-12-01 v293 hid 43 open files by default, three of them owing money.
+   Both times no data was lost and both times it looked like it was, and
+   Mario caught it, not the build.
+
+   Two guards enforce it, so it does not depend on anyone remembering:
+   • _v295Tripwire — every time the list draws, it recounts the clients that
+     SHOULD be on screen from scratch. If fewer are shown and Mario did not
+     ask for that, a red bar names the number and offers Show all.
+   • _v295RosterCheck — after every full load, any client that was in the
+     active roster last time and is now gone is looked up in the database.
+     If the record no longer exists (and was not deliberately deleted, see
+     _v295Tombstone) a red alert names them and offers this device's copy
+     as a download.
+   A build that changes client filtering must leave both guards passing.
+   See RULES.md in the repo.
+   ══════════════════════════════════════════════════════════════════════ */
+var V295_ROSTER_KEY='gl_v295_roster';
+function _v295ShouldShow(c, alphaLetter, q, showClosed){
+  if(!c) return false;
+  if(!showClosed && (c.status||'active')==='closed') return false;
+  if(alphaLetter && getLastName(c.name).charAt(0)!==String(alphaLetter).toLowerCase().charAt(0)) return false;
+  if(q){ var ql=String(q).toLowerCase(); if(!((c.name||'').toLowerCase().includes(ql)||(c.charge||'').toLowerCase().includes(ql)||(c.caseNo||'').toLowerCase().includes(ql))) return false; }
+  return true;
+}
+function _v295Tripwire(shownCount, alphaLetter, q, showClosed){
+  var tb=document.getElementById('clients-tbody'); if(!tb) return;
+  var wrap=tb.closest('.data-table-wrap')||tb.parentNode;
+  var bar=document.getElementById('v295-tripwire');
+  if(!bar){ bar=document.createElement('div'); bar.id='v295-tripwire'; wrap.parentNode.insertBefore(bar,wrap); }
+  var expected=(appData.clients||[]).filter(function(c){ return _v295ShouldShow(c,alphaLetter,q,showClosed); }).length;
+  var domRows=tb.querySelectorAll('tr.client-row').length;
+  var missing=Math.max(expected-shownCount, shownCount-domRows>0?shownCount-domRows:0);
+  if(expected-shownCount>0 && !state.showAllClients){
+    /* Mario turned on "Hide no open case" — say so, never silently */
+    bar.innerHTML='<div style="margin:0 0 10px;padding:8px 14px;border-radius:10px;background:rgba(251,191,36,0.10);border:1px solid rgba(251,191,36,0.45);color:#fbbf24;font-size:13px;">'
+      +(expected-shownCount)+' client'+(expected-shownCount===1?' is':'s are')+' hidden because <b>Hide no open case</b> is on. '
+      +'<button onclick="state.showAllClients=true;renderSidebarClients();renderClientList();" style="margin-left:8px;background:#fbbf24;color:#000;border:none;border-radius:6px;padding:3px 10px;font-weight:700;cursor:pointer;">Show all</button></div>';
+    return;
+  }
+  if(missing>0){
+    console.error('v295 TRIPWIRE — '+missing+' client(s) not shown. expected '+expected+', built '+shownCount+', on screen '+domRows);
+    try{ _logLoad({event:'TRIPWIRE', expected:expected, built:shownCount, onScreen:domRows}); }catch(e){}
+    bar.innerHTML='<div style="margin:0 0 10px;padding:12px 16px;border-radius:10px;background:rgba(248,113,113,0.16);border:2px solid #f87171;color:#fecaca;font-size:14px;font-weight:600;">'
+      +'\u26A0 '+missing+' client'+(missing===1?' is':'s are')+' not being shown and nothing you turned on explains it. Your records are not deleted \u2014 this is a display fault. '
+      +'<button onclick="state.showAllClients=true;state.showClosedClients=false;state.searchQuery=\'\';state.alphaFilter=null;var s=document.getElementById(\'client-search\');if(s)s.value=\'\';renderSidebarClients();renderClientList();" style="margin-left:8px;background:#f87171;color:#000;border:none;border-radius:6px;padding:4px 12px;font-weight:800;cursor:pointer;">Show all</button>'
+      +'<div style="font-size:11px;font-weight:400;margin-top:4px;opacity:.8;">Tell Claude: \u201ctripwire fired, expected '+expected+', shown '+shownCount+'\u201d.</div></div>';
+    return;
+  }
+  bar.innerHTML='';
+}
+async function _v295Tombstone(id,name){
+  try{ if(_fbDb) await _fbDb.ref('gamezlaw/meta/deletedClients/'+id).set({name:String(name||''),at:new Date().toISOString()}); }catch(e){ console.warn('v295 tombstone failed',e); }
+}
+async function _v295RosterCheck(readIds, beforeMap){
+  var prev=null; try{ prev=JSON.parse(store.get(V295_ROSTER_KEY)||'null'); }catch(e){ prev=null; }
+  var now={}; (appData.clients||[]).forEach(function(c){ if(c&&readIds.has(c.id)) now[c.id]=String(c.name||''); });
+  var gone=prev?Object.keys(prev).filter(function(id){ return !readIds.has(Number(id)) && !readIds.has(id); }):[];
+  store.set(V295_ROSTER_KEY, JSON.stringify(now));
+  if(!gone.length||!_fbDb) return;
+  if(gone.length>40) gone=gone.slice(0,40);
+  var tomb={}; try{ tomb=(await _fbDb.ref('gamezlaw/meta/deletedClients').once('value')).val()||{}; }catch(e){}
+  var lost=[];
+  for(var i=0;i<gone.length;i++){
+    var id=gone[i]; if(tomb[id]) continue;
+    var rec=null; try{ rec=(await _fbDb.ref('gamezlaw/clients/'+id).once('value')).val(); }catch(e){ continue; }   /* unreadable is not proof of loss */
+    if(rec) continue;   /* still in the database — closed or archived, which is normal */
+    var mem=beforeMap&&(beforeMap.get(Number(id))||beforeMap.get(id));
+    lost.push({id:id,name:prev[id]||(mem&&mem.name)||('client '+id),copy:mem||null});
+  }
+  if(!lost.length) return;
+  console.error('v295 ROSTER CHECK — client records missing from the database:', lost.map(function(x){return x.name;}));
+  try{ _logLoad({event:'ROSTER_LOSS', ids:lost.map(function(x){return x.id;})}); }catch(e){}
+  window._v295Lost=lost;
+  var el=document.getElementById('v295-roster-alert')||document.createElement('div');
+  el.id='v295-roster-alert';
+  el.style.cssText='position:fixed;top:0;left:0;right:0;z-index:100000;background:#7f1d1d;color:#fff;padding:12px 18px;font-size:14px;font-weight:600;box-shadow:0 4px 20px rgba(0,0,0,.6);';
+  el.innerHTML='\u26A0 '+lost.length+' client record'+(lost.length===1?' is':'s are')+' no longer in the database: '
+    +lost.map(function(x){return escHtml(x.name);}).join(', ')+'. They were not deleted from inside the app. '
+    +'<button onclick="_v295DownloadLost()" style="margin-left:8px;background:#fff;color:#7f1d1d;border:none;border-radius:6px;padding:4px 12px;font-weight:800;cursor:pointer;">Download this device\u2019s copy</button>'
+    +'<button onclick="this.parentNode.remove()" style="margin-left:6px;background:transparent;color:#fff;border:1px solid #fff;border-radius:6px;padding:4px 10px;cursor:pointer;">Dismiss</button>'
+    +'<div style="font-size:11px;font-weight:400;margin-top:4px;opacity:.85;">Download the copy first, then tell Claude which names are listed. Do not delete anything.</div>';
+  document.body.appendChild(el);
+}
+function _v295DownloadLost(){
+  var lost=(window._v295Lost||[]).map(function(x){ return {id:x.id,name:x.name,record:x.copy}; });
+  var blob=new Blob([JSON.stringify(lost,null,2)],{type:'application/json'});
+  var a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='gamezlaw-missing-clients-'+todayStr()+'.json'; document.body.appendChild(a); a.click(); a.remove();
+}
+
 /* v294 — Mario, 2026-12-01: "some clients are missing." None were. v293 hides
    files with no pending case from the list, but the letter bar and the letter
    jump still counted them, so S and V lit up and then opened an empty list.
@@ -10238,6 +10339,7 @@ function renderClientList(letterOverride){
   var _tb=document.getElementById('clients-tbody');
   if(sorted.length){ _tb.innerHTML=rows; }
   else { _tb.innerHTML=_emptyClientRow(baseClients.length, q, alphaLetter); }
+  try{ _v295Tripwire(sorted.length, alphaLetter, q, showClosed); }catch(e){ console.error('v295 tripwire failed',e); }
 
   // If unlocked, clicking blurred cells re-renders revealed
   if(!pinState.unlocked){
@@ -15898,6 +16000,9 @@ var WHATSNEW_VERSIONS=[   /* future builds append {v:NNN, items:['...']} */
   '<b>Payment letters show what is behind.</b> The Payment Plan Confirmation marks missed installments \u2717 PAST DUE instead of \u201cupcoming\u201d, adds a Past Due line to the summary, and lists each missed payment with the amount to get current. The Past Due Notice lists the missed payments too. Both are figured from Accounting the moment you open the letter.',
   '<b>No client is hidden by default.</b> Files with no pending case (collections only, finished, test) show in the Clients list again with a grey label. <b>Hide no open case</b> narrows the list until you reload.',
   '<b>Clients letter bar.</b> A letter lights up only when the list will show someone under it. If every file under a letter has no pending case, the list now says so and offers <b>Show them</b>, instead of reading \u201cNo clients\u201d as if files were gone.']}
+ ,{v:295, items:[
+  '<b>Missing-client tripwire.</b> Every time the Clients list draws, it recounts who should be on it. If anyone is missing and you did not hide them, a red bar says how many, with a Show all button.',
+  '<b>Database roster check.</b> After every load the app checks that no client record has vanished from the database. If one has, a red alert names it and lets you download this computer\u2019s copy.']}
 ];
 /* v261 — tap a NEW dot and it explains itself. One line each, same words as
    the card. The dot never opens the feature underneath. */
@@ -18426,6 +18531,7 @@ function settingsDeleteClient(){
   showConfirm('Final Confirmation','Permanently delete '+c.name+' and ALL records? This cannot be undone.',async function(){
     if(_blockIfOutdated()) return;   /* v239 */
     appData.clients=appData.clients.filter(function(cl){ return cl.id!==clientId; });
+    await _v295Tombstone(clientId,c.name);   /* v295 — a deliberate delete is not a loss */
     if(_fbDb){ try{ await _fbDb.ref('gamezlaw/clients/'+clientId).remove(); _pingMetaChanged('client-delete'); }catch(e){ console.warn('client remove err',e); } }
     await saveData();
     renderSidebarClients();
@@ -18439,6 +18545,7 @@ function confirmDeleteClient(clientId){
   showConfirm('Delete Client?',`This will permanently delete ${c.name} and all associated records. This cannot be undone.`,async()=>{
     if(_blockIfOutdated()) return;   /* v239 */
     appData.clients=appData.clients.filter(cl=>cl.id!==clientId);
+    await _v295Tombstone(clientId,c.name);   /* v295 — a deliberate delete is not a loss */
     if(_fbDb){ try{ await _fbDb.ref('gamezlaw/clients/'+clientId).remove(); _pingMetaChanged('client-delete'); }catch(e){ console.warn('client remove err',e); } }
     await saveData();
     renderSidebarClients();
