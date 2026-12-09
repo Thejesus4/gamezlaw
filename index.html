@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GamezLaw v296 — Defense Practice Manager</title>
+<title>GamezLaw v297 — Defense Practice Manager</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -1191,7 +1191,7 @@ body{font-family:'DM Sans',sans-serif;background:#000000;color:var(--text);displ
     <div id="view-clients" class="view">
       <div class="data-table-wrap">
         <table class="data-table">
-          <thead><tr><th>Client</th><th>Charge</th><th>Total Charged</th><th>Paid</th><th>Balance</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th id="v297-th-name" onclick="_v297SetSort('name')" style="cursor:pointer;">Client</th><th>Charge</th><th>Total Charged</th><th>Paid</th><th>Balance</th><th>Status</th><th id="v297-th-ld" onclick="_v297SetSort('ld')" style="cursor:pointer;white-space:nowrap;">Last done</th><th></th></tr></thead>
           <tbody id="clients-tbody"></tbody>
         </table>
       </div>
@@ -1614,6 +1614,10 @@ body{font-family:'DM Sans',sans-serif;background:#000000;color:var(--text);displ
             <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;align-items:center;justify-content:space-between;">
               <div><div style="font-size:13px;font-weight:500;">&#128203; Day-one tasks</div><div style="font-size:12px;color:#4a9edd;margin-top:2px;">Tasks Claudia gets automatically, marked urgent and due the same day, when a client is hired or a new case is added to a file. Starts with one: File notice of appearance.</div></div>
               <button class="btn btn-ghost btn-sm" onclick="_v286DayModal()" style="border-color:var(--gold);color:var(--gold);">Edit list</button>
+            </div>
+            <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;align-items:center;justify-content:space-between;">
+              <div><div style="font-size:13px;font-weight:500;">&#128338; Fill in Last done</div><div style="font-size:12px;color:#4a9edd;margin-top:2px;">One time, attorney only. Sets each file&rsquo;s Last done from its newest note or logged contact so the column is not blank. Only fills blanks; safe to run twice.</div></div>
+              <button class="btn btn-ghost btn-sm" onclick="_v297Backfill()" style="border-color:var(--gold);color:var(--gold);">Fill in</button>
             </div>
             <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;align-items:center;justify-content:space-between;">
               <div><div style="font-size:13px;font-weight:500;color:var(--danger);">Clear Local Data</div><div style="font-size:12px;color:#4a9edd;margin-top:2px;">Remove all locally stored data</div></div>
@@ -3050,7 +3054,7 @@ async function cloudSet(data){
         /* v206 — see GUARDED_CLIENT_COLLS. commLog, payments, charges and
            events are per-entry writes; a bulk save must never carry them. */
         if(GUARDED_CLIENT_COLLS.indexOf(k)!==-1||k==='discoveryByCase') return;   /* v229 — per-case path writes only */
-        if(k==='chBottomLine'||k==='axon'||k==='evalCheckedAt'||k==='statusConfirmedAt') return;   /* v293 — statusConfirmedAt: one-field write */   /* v292 — evalCheckedAt: one-field write */   /* v258 — Claude writes it (Worker v201); the app only reads it */   /* v291 — axon: Worker v212 mark_axon_checked */
+        if(k==='chBottomLine'||k==='axon'||k==='evalCheckedAt'||k==='statusConfirmedAt'||k==='lastActivity') return;   /* v297 — lastActivity: one-field write */   /* v293 — statusConfirmedAt: one-field write */   /* v292 — evalCheckedAt: one-field write */   /* v258 — Claude writes it (Worker v201); the app only reads it */   /* v291 — axon: Worker v212 mark_axon_checked */
         if(c[k]===undefined) return;
         /* v216 — SAVE SPEED. Skip a field whose value is exactly what this
            device last loaded or wrote. See _srvShadow. */
@@ -3344,7 +3348,7 @@ async function saveClient(clientId){
          replaces the node and loses whatever the other device just added.
          Guarded collections are written one entry at a time instead. */
       if(GUARDED_CLIENT_COLLS.indexOf(k)!==-1||k==='discoveryByCase') return;   /* v229 — per-case path writes only */
-      if(k==='chBottomLine'||k==='axon'||k==='evalCheckedAt'||k==='statusConfirmedAt') return;   /* v293 — statusConfirmedAt: one-field write */   /* v292 — evalCheckedAt: one-field write */   /* v258 — Claude writes it (Worker v201); the app only reads it */   /* v291 — axon: Worker v212 mark_axon_checked */
+      if(k==='chBottomLine'||k==='axon'||k==='evalCheckedAt'||k==='statusConfirmedAt'||k==='lastActivity') return;   /* v297 — lastActivity: one-field write */   /* v293 — statusConfirmedAt: one-field write */   /* v292 — evalCheckedAt: one-field write */   /* v258 — Claude writes it (Worker v201); the app only reads it */   /* v291 — axon: Worker v212 mark_axon_checked */
       if(c[k]===undefined) return;
       var _j=_shadowJson(c[k]);
       if(_j!==null && _shadowSame(c.id,k,_j)) return;   /* v239 — unchanged since loaded/written: not sent */
@@ -3634,7 +3638,9 @@ async function _taskSave(box, t){
      entries. A copy a moment behind the server (Claudia editing the text of a
      task Mario just ticked) can be missing a field; that is not data loss, and
      refusing her edit would be. */
-  return await metaSet(_taskProp(box)+'/'+_taskKey(t), _taskClean(t), {allowShrink:true});
+  var _r297=await metaSet(_taskProp(box)+'/'+_taskKey(t), _taskClean(t), {allowShrink:true});
+  if(_r297!==false){ try{ _v297Task(box,t); }catch(_e297){} }   /* v297 */
+  return _r297;
 }
 /* Remove ONE task (archive/delete — always a deliberate human action). The
    caller has already taken it out of memory. */
@@ -3717,7 +3723,7 @@ function _leadsKeyed(){ return !!(appData && appData.leadsKeyVersion===2); }
    URLs mean an old build never retires on its own. This fence cannot stop
    v208/v209 (they predate it), but from v212 on a build older than
    meta/minAppVersion refuses every save and says so on screen. */
-var APP_VERSION=296;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
+var APP_VERSION=297;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
 var _minAppVersionSeen=0;
 function _minAppVersionNeeded(){
   var a=Number(_minAppVersionSeen||0), b=Number((appData&&appData.minAppVersion)||0);
@@ -3921,6 +3927,7 @@ async function appendClientEntries(clientId, field, entries){
     setSyncStatus('ok','Synced ✓');
     if(field==='claudeDocs') _v235Ping(clientId);   /* v235 */
     _pingMetaChanged('client:'+field);   /* v239 */
+    try{ _v297FromEntries(clientId,field,list); }catch(_e297){}   /* v297 */
     return true;
   }catch(err){
     setSyncStatus('err','Sync failed');
@@ -4145,6 +4152,217 @@ function _commSortDesc(a,b){
 }
 function _commKey(entry){ return 'e_'+(entry&&entry.id!=null?entry.id:(Date.now()+'_'+Math.floor(Math.random()*99999))); }
 
+/* ══ v297 — ACTIVITY LOG + "LAST DONE" ═══════════════════════════════════
+   Mario, 2026-10-26 (built 2026-12-08): every action on a client file is
+   logged with who did it, and each file shows what was done last.
+   - gamezlaw/activity/<pushKey>: append only. One push() per action; nothing
+     here ever reads the list back and rewrites it.
+   - clients/<id>/lastActivity: one small field with its own write, and only
+     when the new entry is newer than what the server holds (transaction).
+     Both whole-client save paths skip it, like 'axon' and 'chBottomLine'.
+   - A log failure never blocks or fails the real save: every hook runs AFTER
+     the real write succeeded and swallows its own errors.
+   - No dollar amounts in a summary: the line shows in the client header and
+     the Clients list, outside the PIN lock (v249). */
+var _V297_THROTTLE={'discovery checklist':1,'license facts':1,'payment plan':1};
+var _V297_WHO={jesus:'Jesus',claudia:'Claudia',claude:'Claude'};
+var _V297_SORT_LS='gamezlaw_v297_sort';
+var _v297Recent={}, _v297TaskNew={}, _v297TaskDone={};
+function _v297Actor(){ return currentRole==='attorney'?'jesus':(currentRole==='secretary'?'claudia':''); }
+function _v297CT(ms){
+  try{
+    var p={};
+    new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
+      .formatToParts(new Date(ms)).forEach(function(x){ p[x.type]=x.value; });
+    var hh=p.hour==='24'?'00':p.hour, d=p.year+'-'+p.month+'-'+p.day;
+    return {date:d, when:d+' '+hh+':'+p.minute};
+  }catch(e){ var s=todayStr(); return {date:s, when:s}; }
+}
+function _v297Clean(s){ return String(s==null?'':s).replace(/\s+/g,' ').trim().slice(0,140); }
+function _v297Log(clientId,type,summary){
+  try{
+    var actor=_v297Actor();
+    if(!actor){ console.warn('v297: no role yet — activity not logged'); return false; }
+    if(!_fbDb || !isSyncReady()) return false;
+    var c=(clientId!=null&&clientId!=='')?getClient(clientId):null;
+    var now=Date.now()+(Number(_srvOffset)||0);
+    var k=String(c?c.id:'')+'|'+type;
+    if(_V297_THROTTLE[type] && _v297Recent[k] && now-_v297Recent[k]<120000) return false;
+    _v297Recent[k]=now;
+    var ct=_v297CT(now), sum=_v297Clean(summary);
+    var e={ts:now, when:ct.when, date:ct.date, clientId:c?String(c.id):'', clientName:c?String(c.name||''):'',
+           actor:actor, type:String(type), summary:sum, source:'app'};
+    _fbDb.ref('gamezlaw/activity').push(e).catch(function(err){ console.error('v297 activity push failed',err); });
+    if(c){
+      var la={date:ct.date, ts:now, actor:actor, type:String(type), summary:sum};
+      if(!c.lastActivity || !(Number(c.lastActivity.ts)>now)) c.lastActivity=la;
+      _fbDb.ref('gamezlaw/clients/'+c.id+'/lastActivity').transaction(function(cur){
+        if(cur && Number(cur.ts)>now) return;   /* something newer is already there */
+        return la;
+      }).catch(function(err){ console.error('v297 lastActivity write failed',err); });
+      _v297Paint(c.id);
+    }
+    return true;
+  }catch(err){ console.error('v297 log',err); return false; }
+}
+/* one hook in appendClientEntries covers notes, payments, charges and court dates */
+function _v297FromEntries(clientId,field,list){
+  (list||[]).forEach(function(e){
+    if(!e) return;
+    if(field==='caseNotes') _v297Log(clientId,'note',(e.noteType?e.noteType+': ':'Note: ')+(e.note||e.text||''));
+    else if(field==='notes'){
+      var tag=String(e.tag||'');
+      var ty=/ask/i.test(tag)?'ask note':(/payment plan/i.test(tag)?'payment plan':'note');
+      var tx=String(e.text||e.note||'');
+      if(ty==='payment plan') _v297Log(clientId,ty,'Payment plan revised');   /* the note text carries dollar amounts */
+      else _v297Log(clientId,ty,(tag?tag+': ':'')+tx);
+    }
+    else if(field==='payments') _v297Log(clientId,'payment','Payment recorded'+(e.method?' ('+e.method+')':''));
+    else if(field==='charges') _v297Log(clientId,'charge','Charge added'+(e.desc?': '+e.desc:''));
+    else if(field==='events') _v297Log(clientId,'court date',(e.type||'Event')+(e.date?' on '+fmtDate(e.date):'')+' added');
+  });
+}
+/* one hook in appendCommEntry covers its ~28 callers; inbound is not something the office did */
+function _v297FromComm(clientId,entry){
+  if(!entry) return;
+  var ty=String(entry.type||'');
+  if(entry.dir==='in' || /received/i.test(ty) || entry.status==='failed') return;
+  var rest=String(entry.subject||entry.note||entry.body||'');
+  _v297Log(clientId, /letter/i.test(ty)?'letter':'comm log', (ty||'Logged')+(rest?' — '+rest:''));
+}
+function _v297Disc(c,list){
+  var L=Array.isArray(list)?list:[], got=L.filter(function(i){ return i&&i.checked; }).length;
+  _v297Log(c&&c.id,'discovery checklist','Discovery checklist updated — '+got+' of '+L.length+' received');
+}
+function _v297Task(box,t){
+  if(!t || t.id==null) return;
+  var id=String(t.id), now=Date.now()+(Number(_srvOffset)||0), who=box==='attorney'?'Mario':'Claudia';
+  if(t.status==='done'){
+    var da=Date.parse(t.doneAt||'')||0;
+    if(!_v297TaskDone[id] && Math.abs(now-da)<60000){ _v297TaskDone[id]=1; _v297Log(t.clientId,'task completed','Task done ('+who+'’s box): '+(t.text||'')); }
+    return;
+  }
+  delete _v297TaskDone[id];
+  var ca=Date.parse(t.createdAt||'')||0;
+  if(!_v297TaskNew[id] && t.source==='app' && !t.status && Math.abs(now-ca)<60000){
+    _v297TaskNew[id]=1; _v297Log(t.clientId,'task created','Task for '+who+': '+(t.text||''));
+  }
+}
+function _v297TaskPop(t){   /* the pop-up's Done button writes fields, not the whole task */
+  if(!t || t.id==null || _v297TaskDone[String(t.id)]) return;
+  _v297TaskDone[String(t.id)]=1;
+  _v297Log(t.clientId,'task completed','Task done (Claudia’s box): '+(t.text||''));
+}
+
+/* ── display ── */
+function _v297Md(ymd){ var m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd||'')); return m?(parseInt(m[2],10)+'/'+m[3]):''; }
+function _v297Days(ymd){
+  var a=Date.parse(String(ymd||'').slice(0,10)+'T12:00:00'), b=Date.parse(todayStr()+'T12:00:00');
+  return (isFinite(a)&&isFinite(b))?Math.round((b-a)/86400000):null;
+}
+function _v297Type(t){ t=String(t||''); return t?t.charAt(0).toUpperCase()+t.slice(1):''; }
+/* amber = a file with a pending case and nothing done in 30+ days (or nothing at all) */
+function _v297Amber(c){
+  if(!c) return false;
+  var st=String(c.status||'active').toLowerCase();
+  if(st==='closed'||st==='archived'||st==='resolved') return false;
+  var live=true; try{ live=(_v293State(c)==='live'); }catch(e){ live=false; }
+  if(!live) return false;
+  var la=c.lastActivity;
+  if(!la || !la.date) return true;
+  var d=_v297Days(la.date);
+  return d!==null && d>=30;
+}
+function _v297LineInner(c){
+  var la=c&&c.lastActivity;
+  if(!la || !la.date) return 'Last done: —';
+  var d=_v297Days(la.date);
+  return 'Last done: <strong>'+escHtml(_v297Md(la.date))+'</strong> · '+escHtml(_V297_WHO[la.actor]||'—')+' · '+escHtml(_v297Type(la.type))
+    +(la.summary?' — '+escHtml(la.summary):'')
+    +(_v297Amber(c)&&d!==null?' &nbsp;·&nbsp; '+d+' days ago':'');
+}
+function _v297HeaderLine(c){
+  if(!c) return '';
+  return '<div id="v297-ld-'+c.id+'" style="font-size:12px;margin-top:4px;color:'+(_v297Amber(c)?'#fbbf24':'#9aa7bd')+';">'+_v297LineInner(c)+'</div>';
+}
+function _v297Paint(id){
+  try{
+    var el=document.getElementById('v297-ld-'+id), c=getClient(id);
+    if(el&&c){ el.innerHTML=_v297LineInner(c); el.style.color=_v297Amber(c)?'#fbbf24':'#9aa7bd'; }
+  }catch(e){}
+}
+function _v297Cell(c){
+  var la=c&&c.lastActivity, amber=_v297Amber(c);
+  var st='white-space:nowrap;'+(amber?'color:#fbbf24;border-left:3px solid #fbbf24;':'color:#a8d8f8;');
+  if(!la || !la.date) return '<td style="'+st+'">—'+(amber?'<div style="font-size:11px;color:#9fb3d1;">Nothing logged yet</div>':'')+'</td>';
+  return '<td style="'+st+'" title="'+escAttr(la.summary||'')+'">'+escHtml(_v297Md(la.date))+' · '+escHtml(_V297_WHO[la.actor]||'—')
+    +'<div style="font-size:11px;color:#9fb3d1;white-space:normal;">'+escHtml(_v297Type(la.type))+'</div></td>';
+}
+/* ── sorting: adds an order, never removes a row (RULES.md C1) ── */
+function _v297SortMode(){ var m=''; try{ m=String(store.get(_V297_SORT_LS)||''); }catch(e){} return (m==='ld-asc'||m==='ld-desc')?m:'name'; }
+function _v297SortOn(){ return _v297SortMode()!=='name'; }
+function _v297SetSort(col){
+  var m=_v297SortMode(), n=(col==='ld')?(m==='ld-asc'?'ld-desc':'ld-asc'):'name';
+  try{ store.set(_V297_SORT_LS,n); }catch(e){}
+  try{ renderClientList(); }catch(e){}
+}
+function _v297Sort(arr){
+  var m=_v297SortMode();
+  if(m==='name') return arr;
+  var dir=(m==='ld-asc')?1:-1;
+  return arr.slice().sort(function(a,b){
+    var ta=a&&a.lastActivity?Number(a.lastActivity.ts)||0:0, tb=b&&b.lastActivity?Number(b.lastActivity.ts)||0:0;
+    if(!ta&&!tb) return getLastName(a.name).localeCompare(getLastName(b.name));
+    if(!ta) return 1;   /* blanks last, both directions */
+    if(!tb) return -1;
+    return (ta-tb)*dir || getLastName(a.name).localeCompare(getLastName(b.name));
+  });
+}
+function _v297Heads(){
+  try{
+    var m=_v297SortMode(), a=document.getElementById('v297-th-name'), b=document.getElementById('v297-th-ld');
+    if(a) a.innerHTML='Client'+(m==='name'?' ▲':'');
+    if(b) b.innerHTML='Last done'+(m==='ld-asc'?' ▲':m==='ld-desc'?' ▼':'')+(typeof _v260Dot==='function'?_v260Dot('lastdone'):'');
+  }catch(e){}
+}
+/* ── one-time backfill (Settings, attorney only): fills blanks, never overwrites ── */
+function _v297ActorOf(by){ by=String(by||''); return /claude/i.test(by)?'claude':(/claudia|secretary/i.test(by)?'claudia':'jesus'); }
+function _v297Newest(c){
+  var best=null;
+  function take(e,type,text,by){
+    if(!e || !/^\d{4}-\d{2}-\d{2}/.test(String(e.date||''))) return;
+    var ts=Date.parse(e.ts||'')||Date.parse(String(e.date).slice(0,10)+'T12:00:00');
+    if(!isFinite(ts)) return;
+    if(!best || ts>best.ts) best={date:String(e.date).slice(0,10), ts:ts, actor:_v297ActorOf(by), type:type, summary:_v297Clean(text)};
+  }
+  function arr(v){ return Array.isArray(v)?v:(v&&typeof v==='object'?Object.values(v):[]); }
+  arr(c.caseNotes).forEach(function(e){ if(e) take(e,'note',(e.noteType?e.noteType+': ':'Note: ')+(e.note||e.text||''),e.by); });
+  arr(c.commLog).forEach(function(e){ if(e && e.dir!=='in' && !/received/i.test(String(e.type||''))) take(e,/letter/i.test(String(e.type||''))?'letter':'comm log',(e.type||'Logged'),e.by); });
+  return best;
+}
+async function _v297Backfill(){
+  if(currentRole!=='attorney'){ showToast('Attorney only'); return; }
+  if(!_fbDb || !isSyncReady()){ showToast('⚠ No connection — nothing changed'); return; }
+  var todo=[], had=0, none=0;
+  (appData.clients||[]).forEach(function(c){
+    if(!c || c.id==null) return;
+    if(c.lastActivity && c.lastActivity.date){ had++; return; }
+    var b=_v297Newest(c); if(b) todo.push({c:c,la:b}); else none++;
+  });
+  var filled=0, skipped=0, failed=0;
+  for(var i=0;i<todo.length;i+=25){
+    await Promise.all(todo.slice(i,i+25).map(function(x){
+      return _fbDb.ref('gamezlaw/clients/'+x.c.id+'/lastActivity').transaction(function(cur){ if(cur) return; return x.la; })
+        .then(function(r){ if(r&&r.committed){ x.c.lastActivity=x.la; filled++; } else skipped++; })
+        .catch(function(e){ failed++; console.error('v297 backfill',x.c.id,e); });
+    }));
+  }
+  try{ if(filled) await metaSet('lastActivityBackfilledAt', new Date().toISOString()); }catch(e){}
+  try{ store.set(LOCAL_KEY, JSON.stringify(appData)); }catch(e){}
+  showToast('Last done filled on '+filled+' file'+(filled===1?'':'s')+' · '+(had+skipped)+' already set · '+none+' with nothing to go on'+(failed?' · ⚠ '+failed+' failed':''));
+  try{ if(state.view==='clients') renderClientList(); }catch(e){}
+}
+
 async function appendCommEntry(clientId, entry){
   if(!entry) throw new Error('no entry to log');
   if(_blockIfOutdated()) throw new Error('this copy of the app is outdated — refresh before logging');   /* v239 */
@@ -4166,6 +4384,7 @@ async function appendCommEntry(clientId, entry){
   }
   await _fbDb.ref('gamezlaw/clients/'+clientId+'/commLog/'+_commKey(entry)).set(entry);
   _pingMetaChanged('client:commLog');   /* v239 */
+  try{ _v297FromComm(clientId,entry); }catch(_e297){}   /* v297 */
   return true;
 }
 
@@ -7888,6 +8107,7 @@ async function savePlan(clientId){
   var ok=await saveData();
   if(ok===false){ showToast('\u26A0 SAVE FAILED — the plan was NOT stored'); return; }
   delete _v279Draft[clientId];   /* v279 */
+  try{ _v297Log(clientId,'payment plan','Payment plan saved — '+c.paymentPlan.length+' payments'); }catch(_e297){}   /* v297 */
   closeModal();
   renderClientDetail(clientId);
   showToast('Payment plan saved — '+c.paymentPlan.length+' payments');
@@ -10251,7 +10471,7 @@ function _emptyClientRow(baseCount, q, alphaLetter){
   } else {
     inner='<div class="empty-state">No clients found</div>';
   }
-  return '<tr><td colspan="7"><div style="padding:26px 18px;text-align:center;">'+inner+'</div></td></tr>';
+  return '<tr><td colspan="8"><div style="padding:26px 18px;text-align:center;">'+inner+'</div></td></tr>';
 }
 
 function getLastName(name){
@@ -10298,14 +10518,15 @@ function renderClientList(letterOverride){
   var sorted=clients.slice().sort(function(a,b){
     return getLastName(a.name).localeCompare(getLastName(b.name));
   });
+  var _v297Srt=false; try{ _v297Srt=_v297SortOn(); if(_v297Srt) sorted=_v297Sort(sorted); _v297Heads(); }catch(_e297){ _v297Srt=false; }   /* v297 — order only, same rows */
 
   // Build rows with letter dividers
   var rows=''; var currentLetter='';
   sorted.forEach(function(c){
     var letter=getLastName(c.name).charAt(0).toUpperCase()||'?';
-    if(letter!==currentLetter){
+    if(!_v297Srt && letter!==currentLetter){   /* v297 — no letter dividers when sorted by Last done */
       currentLetter=letter;
-      rows+='<tr><td colspan="7" style="padding:4px 12px;background:rgba(249,115,22,0.12);border-top:1px solid rgba(249,115,22,0.3);border-bottom:1px solid rgba(249,115,22,0.2);"><span style="font-family:Georgia,serif;font-size:15px;color:#f97316;font-weight:700;letter-spacing:1px;">'+letter+'</span></td></tr>';
+      rows+='<tr><td colspan="8" style="padding:4px 12px;background:rgba(249,115,22,0.12);border-top:1px solid rgba(249,115,22,0.3);border-bottom:1px solid rgba(249,115,22,0.2);"><span style="font-family:Georgia,serif;font-size:15px;color:#f97316;font-weight:700;letter-spacing:1px;">'+letter+'</span></td></tr>';
     }
     var tc=totalCharged(c),tp=totalPaid(c),bal=tc-tp;
     var today=todayStr();
@@ -10325,6 +10546,7 @@ function renderClientList(letterOverride){
       +'<td>'+escHtml(c.charge||'')+'</td>'
       +financialCells
       +'<td>'+statusBadge(c.status,c)+'</td>'
+      +_v297Cell(c)   /* v297 */
       +'<td><button onclick="event.stopPropagation();openQuickNoteModal('+c.id+')" style="background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:6px;color:#f97316;font-size:11px;padding:3px 8px;cursor:pointer;">Note</button></td>'
       +'</tr>';
   });
@@ -10501,7 +10723,9 @@ async function saveLicense(clientId){
   }
   L.updatedAt=Date.now();
   c.license=L;
-  await saveData(); closeModal(); renderClientDetail(clientId); showToast('License facts saved');
+  var _ok297=await saveData();
+  if(_ok297!==false){ try{ _v297Log(clientId,'license facts','License facts updated'); }catch(_e297){} }   /* v297 */
+  closeModal(); renderClientDetail(clientId); showToast('License facts saved');
 }
 function _licSel(id,opts,val){
   return '<select id="'+id+'"><option value="">—</option>'+opts.map(function(o){ return '<option'+(o===val?' selected':'')+'>'+escHtml(o)+'</option>'; }).join('')+'</select>';
@@ -10573,6 +10797,7 @@ function renderClientDetail(id){
             if(daysIn!==null) bits.push(daysIn+' day'+(daysIn!==1?'s':'')+' in system');
             return '<div style="font-size:12px;color:#9aa7bd;margin-top:4px;"><span style="color:'+dot+';">●</span> '+escHtml(bits.join(' · '))+'</div>';
           })()
+        +_v297HeaderLine(c)   /* v297 */
       +'</div>'
       +_v270SummaryPill(c,id)   /* v270 */
       +_v292Chip(c,id)   /* v292 */
@@ -11763,6 +11988,7 @@ async function _discSave(c,caseId,list){
   try{
     await _fbDb.ref('gamezlaw/clients/'+c.id+'/discoveryByCase/'+key).set(list);
     _pingMetaChanged('client:discovery');   /* v239 */
+    try{ _v297Disc(c,list); }catch(_e297){}   /* v297 */
     setSyncStatus('ok','Synced ✓');
     return true;
   }catch(e){
@@ -16007,12 +16233,16 @@ var WHATSNEW_VERSIONS=[   /* future builds append {v:NNN, items:['...']} */
   '<b>Clients letter bar.</b> A letter lights up only when the list will show someone under it. If every file under a letter has no pending case, the list now says so and offers <b>Show them</b>, instead of reading \u201cNo clients\u201d as if files were gone.']}
  ,{v:295, items:[
   '<b>Missing-client tripwire.</b> Every time the Clients list draws, it recounts who should be on it. If anyone is missing and you did not hide them, a red bar says how many, with a Show all button.',
-  '<b>Database roster check.</b> After every load the app checks that no client record has vanished from the database. If one has, a red alert names it and lets you download this computer\u2019s copy.']}
+  '<b>Database roster check.</b> After every load the app checks that no client record has vanished from the database. If one has, a red alert names it and lets you download this computer\u2019s copy.']},
+ {v:297, items:['<b>Last done.</b> Every client page now shows what was done last on the file and who did it \u2014 you, Claudia or Claude. Notes, texts, letters, payments, tasks, court dates and discovery updates all count.',
+  '<b>Last done column</b> on the Clients list. Tap <b>Last done</b> to put the files nobody has touched longest at the top; tap <b>Client</b> to go back to A\u2013Z. Amber means a pending case with nothing done in 30 days.',
+  'The 5 pm email gains <b>Client files touched today</b>, <b>Claude today</b> and <b>Settings in the next 7 days</b> once the Worker update is live.']}
 ];
 /* v261 — tap a NEW dot and it explains itself. One line each, same words as
    the card. The dot never opens the feature underneath. */
 var WHATSNEW_DOT_DAYS=10;   /* v261 — Mario: \u201cstay up for at least a week or so\u201d \u2192 10 days per device */
 var WHATSNEW_TIPS={
+ lastdone:{t:'Last done', x:'What was done last on each file and who did it. Tap the column title to sort by it. Amber = a pending case with nothing done in 30 days.'},
  contact:{t:'Contact Info', x:'Every phone and email on the file \u2014 the client\u2019s and the family\u2019s \u2014 with Text / Call / Email buttons. Tap the Contact Info title to open it.'},
  people:{t:'People &amp; Family', x:'Family and contacts are full records now: who pays the bill, emergency contact, their own phones, emails and notes.'},
  disc:{t:'Discovery', x:'One card: progress bar, checklist grouped Still missing \u2192 Received \u2192 N/A, links to the files. New files get a NEW badge \u2014 Claude checks every Monday.'},
@@ -16031,7 +16261,7 @@ var WHATSNEW_TIPS={
  livecases:{t:'Confirm status', x:'Pending cases with no court date ahead and none in the last six months. They are left out of the checks until Mario taps Still pending or sets the disposition. Files with no pending case no longer show in the checks at all.'},
  prevcases:{t:'Previous cases', x:'Closed, dismissed and resolved cases fold under this line so the card shows the open case. Tap to see them. History opens the old case.'}
 };
-var WHATSNEW_KEY_SINCE={leads:285,office:282,acct:282,prevcases:282,tasks:286,results:287,glance:289,axon:291,evalbehind:292,livecases:293};   /* v283 re-arms Leads */   /* v282 — see _v260DotOn */
+var WHATSNEW_KEY_SINCE={leads:285,office:282,acct:282,prevcases:282,tasks:286,results:287,glance:289,axon:291,evalbehind:292,livecases:293,lastdone:297};   /* v283 re-arms Leads */   /* v282 — see _v260DotOn */
 function _v261TipClose(){ var ov=document.getElementById('v261-tip'); if(ov) ov.remove(); }
 function _v261Tip(k){
   var tip=WHATSNEW_TIPS[k]; if(!tip) return;
@@ -20436,6 +20666,7 @@ async function _v275Save(){
   _v275Close();
   var ok=await _cfSetFields(S.cid,d,f);
   if(ok) _v275Undo(S.cid,S.did,prev,msg);
+  if(ok){ try{ _v297Log(S.cid,'letter','Letter '+(S.choice==='sent'?'marked sent ('+S.how+')':S.choice==='pp'?'postponed to '+_v275Short(S.date):'canceled')+(d.title?': '+d.title:'')); }catch(_e297){} }   /* v297 */
   _v275Refresh(S.cid);
 }
 async function _v275Back(cid,did){
@@ -23245,7 +23476,8 @@ function _v286Ack(taskId,done){
   var now=_serverNowIso();
   var f={seenAt:t.seenAt||now, seenBy:'Claudia'};
   if(done){ f.status='done'; f.doneAt=now; f.statusUpdatedBy='Claudia'; f.statusDate=todayStr(); }
-  _v286SetFields(t,f);
+  var _s297=_v286SetFields(t,f);
+  if(done && _s297!==false){ try{ _v297TaskPop(t); }catch(_e297){} }   /* v297 */
   _v286Pop();
   try{ renderTaskList('secretary'); }catch(e){}
   try{ if(t.clientId!=null) _ctRefresh(t.clientId); }catch(e){}
