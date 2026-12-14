@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GamezLaw v298 — Defense Practice Manager</title>
+<title>GamezLaw v299 — Defense Practice Manager</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -3729,7 +3729,7 @@ function _leadsKeyed(){ return !!(appData && appData.leadsKeyVersion===2); }
    URLs mean an old build never retires on its own. This fence cannot stop
    v208/v209 (they predate it), but from v212 on a build older than
    meta/minAppVersion refuses every save and says so on screen. */
-var APP_VERSION=298;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
+var APP_VERSION=299;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
 var _minAppVersionSeen=0;
 function _minAppVersionNeeded(){
   var a=Number(_minAppVersionSeen||0), b=Number((appData&&appData.minAppVersion)||0);
@@ -5807,6 +5807,32 @@ function _v282Tile(label,main,sub,kind){
     +(sub?'<div style="font-size:10.5px;color:'+(soon?'#fbbf24':'#a8d8f8')+';">'+sub+'</div>':'')
     +'</div>';
 }
+/* ══ v299 — A SENT TEXT IS A FOLLOW-UP ══════════════════════════════════
+   Reads meta/leadMessages (the lead's text thread). Stores nothing. */
+function _v299Day(m){   /* the office-local day of a thread message */
+  var d=String((m&&m.date)||'').slice(0,10);
+  if(/^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+  var ts=String((m&&m.ts)||''); if(!ts) return '';
+  var x=new Date(ts); if(isNaN(x)) return '';
+  return x.getFullYear()+'-'+('0'+(x.getMonth()+1)).slice(-2)+'-'+('0'+x.getDate()).slice(-2);
+}
+function _v299TextBad(m){   /* same rule as the thread's "Not delivered" mark (v274) */
+  if(!m) return true;
+  if(m.status==='failed') return true;
+  if(!m.sid) return false;
+  var st=null; try{ st=(appData.smsStatus||{})[m.sid]; }catch(e){}
+  return !!(st&&st.s&&st.s!=='delivered');
+}
+function _v299LastText(l){   /* newest text the office SENT this lead, '' if none */
+  var best='', msgs=[];
+  try{ msgs=_leadMessagesFor(l&&l.id)||[]; }catch(e){ msgs=[]; }
+  msgs.forEach(function(m){
+    if(!m||m.dir!=='out'||_v299TextBad(m)) return;
+    var d=_v299Day(m); if(d&&d>best) best=d;
+  });
+  return best;
+}
+/* ══ end v299 ══ */
 function _v282Tiles(l,daysSince,lastCall){
   var t=todayStr();
   var age=(daysSince==null||isNaN(daysSince))?'—':(daysSince===0?'Today':daysSince===1?'1 day':daysSince+' days');
@@ -5816,7 +5842,17 @@ function _v282Tiles(l,daysSince,lastCall){
     var ago=_v282Days(lastCall.date,t);
     fSub=(ago==null)?'':(ago<=0?'today':ago===1?'yesterday':ago+' days ago');
   }
-  if(l.followupDate) fSub+=(fSub?' · ':'')+'due '+escHtml(_v282ShortDate(l.followupDate));
+  /* v299 — a text sent after the newest call-log entry is the last follow-up */
+  var _td299=''; try{ _td299=_v299LastText(l); }catch(_e299){ _td299=''; }
+  var _ld299=(lastCall&&lastCall.date)?String(lastCall.date).slice(0,10):'';
+  var _txt299=!!(_td299&&_td299>_ld299);
+  if(_txt299){
+    fMain=escHtml(_v282ShortDate(_td299)); fKind='';
+    var _ago299=_v282Days(_td299,t);
+    fSub=(_ago299==null)?'':(_ago299<=0?'today':_ago299===1?'yesterday':_ago299+' days ago');
+    fSub+=(fSub?' · ':'')+'text';
+  }
+  if(l.followupDate) fSub+=(_txt299?'<br>':(fSub?' · ':''))+'due '+escHtml(_v282ShortDate(l.followupDate));   /* v299 — own line after "· text" so the box does not clip */
   var nc=_v282NextCourt(l), cMain='None on file', cSub='', cKind='none';
   if(!nc){   /* v285 — say WHY there is no date */
     var _s5=_v285Sum(l);
@@ -5980,6 +6016,7 @@ function _v285Sum(l){
 function _v285LastContact(l){
   var best='';
   (Array.isArray(l&&l.callLog)?l.callLog:[]).forEach(function(e){ var d=String((e&&e.date)||'').slice(0,10); if(/^\d{4}-\d{2}-\d{2}$/.test(d)&&d>best) best=d; });
+  try{ var _t299=_v299LastText(l); if(_t299&&_t299>best) best=_t299; }catch(_e299){}   /* v299 — a sent text is contact */
   return best;
 }
 function _v285Verdict(l){
@@ -16276,7 +16313,8 @@ var WHATSNEW_VERSIONS=[   /* future builds append {v:NNN, items:['...']} */
   '<b>Last done column</b> on the Clients list. Tap <b>Last done</b> to put the files nobody has touched longest at the top; tap <b>Client</b> to go back to A\u2013Z. Amber means a pending case with nothing done in 30 days.',
   'The 5 pm email gains <b>Client files touched today</b>, <b>Claude today</b> and <b>Settings in the next 7 days</b> once the Worker update is live.']},
  {v:298, items:['<b>Leads are newest first again.</b> A lead you just added is at the top of the list.',
-  'New <b>Sort</b> box next to the filter: <b>Newest first</b>, <b>Needs action first</b> (Archive and Follow up on top) or <b>Next court date</b>. Each device remembers its own pick.']}
+  'New <b>Sort</b> box next to the filter: <b>Newest first</b>, <b>Needs action first</b> (Archive and Follow up on top) or <b>Next court date</b>. Each device remembers its own pick.']},
+ {v:299, items:['<b>Last follow-up on a lead now counts the texts you send</b>, from the app or from your phone. The box says <b>text</b> when that was the last thing. A text the lead sends you does not count.']}
 ];
 /* v261 — tap a NEW dot and it explains itself. One line each, same words as
    the card. The dot never opens the feature underneath. */
@@ -16290,7 +16328,7 @@ var WHATSNEW_TIPS={
  crimhist:{t:'Criminal History', x:'Shows a one-line \u201cBottom line\u201d punishment range, with the Bexar records folded in.'},
  letters:{t:'Letters', x:'A letter can go to several people at once \u2014 client plus family, or any typed address.'},
  texts:{t:'Texts', x:'Texting a client lets you pick which number, and each number can say whose it is.'},
- leads:{t:'Leads', x:'Each lead is its own card now. The three boxes show how old the lead is, the last follow-up, and the next court date (amber when it is within a week). Tap a card for the phone number, notes and call history. A lead that already has an attorney shows an Archive button. The line under the charge says whether an attorney is retained or court-appointed, when that was checked, and whether a criminal history workup has been done. Each card now leads with one answer: ARCHIVE, FOLLOW UP, UP TO DATE or NOT CHECKED, The list is newest first. Use Sort to put the ones that need a decision first, or the soonest court date.'},
+ leads:{t:'Leads', x:'Each lead is its own card now. The three boxes show how old the lead is, the last follow-up, and the next court date (amber when it is within a week). Tap a card for the phone number, notes and call history. A lead that already has an attorney shows an Archive button. The line under the charge says whether an attorney is retained or court-appointed, when that was checked, and whether a criminal history workup has been done. Each card now leads with one answer: ARCHIVE, FOLLOW UP, UP TO DATE or NOT CHECKED, The list is newest first. Use Sort to put the ones that need a decision first, or the soonest court date. Last follow-up counts the texts you send.'},
  office:{t:'Office messages', x:'The message button for Mario and Claudia moved to the front of the menu. Leads now sits next to Dashboard, and Finances moved to the right. Client texts are still at the far right.'},
  acct:{t:'Accounting', x:'Add Charge tells you what is missing and accepts 2,500 or $2,500. On a flat-fee file it offers to add the flat fee too. The Payment Plan screen keeps what you type, shows a running total, and Monthly lands on the same day every month. Payment request emails show what is past due in red, not the whole balance.'},
  tasks:{t:'Tasks', x:'A new task for Claudia pops up on her screen until she taps Got it or Done. Mario sees Not seen yet, Seen or Done on each one. Urgent tasks show first in red. Hiring a client adds a \u201cFile notice of appearance\u201d task automatically.'},
@@ -16301,7 +16339,7 @@ var WHATSNEW_TIPS={
  livecases:{t:'Confirm status', x:'Pending cases with no court date ahead and none in the last six months. They are left out of the checks until Mario taps Still pending or sets the disposition. Files with no pending case no longer show in the checks at all.'},
  prevcases:{t:'Previous cases', x:'Closed, dismissed and resolved cases fold under this line so the card shows the open case. Tap to see them. History opens the old case.'}
 };
-var WHATSNEW_KEY_SINCE={leads:298,office:282,acct:282,prevcases:282,tasks:286,results:287,glance:289,axon:291,evalbehind:292,livecases:293,lastdone:297};   /* v283 re-arms Leads */   /* v282 — see _v260DotOn */
+var WHATSNEW_KEY_SINCE={leads:299,office:282,acct:282,prevcases:282,tasks:286,results:287,glance:289,axon:291,evalbehind:292,livecases:293,lastdone:297};   /* v283 re-arms Leads */   /* v282 — see _v260DotOn */
 function _v261TipClose(){ var ov=document.getElementById('v261-tip'); if(ov) ov.remove(); }
 function _v261Tip(k){
   var tip=WHATSNEW_TIPS[k]; if(!tip) return;
@@ -17025,6 +17063,7 @@ async function sendLeadFreeText(leadId){
   /* v211 — answering it is the clearest possible proof he saw it. */
   try{ if(leadUnreadTexts(l).length) await markLeadTextsRead(l.id); }catch(e){}
   try{ openLeadDetail(leadId); }catch(e){}
+  try{ renderLeads(); }catch(_e299){}   /* v299 — the card's Last follow-up box shows the text right away */
   showToast('Message sent ✓');
 }
 
