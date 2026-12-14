@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GamezLaw v297 — Defense Practice Manager</title>
+<title>GamezLaw v298 — Defense Practice Manager</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -1442,7 +1442,13 @@ body{font-family:'DM Sans',sans-serif;background:#000000;color:var(--text);displ
       <div class="card" style="margin-bottom:14px;">
         <div class="card-header">
           <span class="card-title">🎯 Leads<span id="v260-dot-leads" onclick="event.stopPropagation();_v261Tip(&#x27;leads&#x27;)" style="cursor:pointer;display:none;font-size:9px;font-weight:800;background:#f97316;color:#000;border-radius:8px;padding:1px 6px;margin-left:6px;">NEW</span></span>
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end;">
+            <span style="font-size:11px;color:var(--text-muted,#9fb3d1);">Sort</span>
+            <select id="lead-sort" onchange="_v298SortPick(this.value)" style="background:#000;color:var(--text);border:1px solid var(--border-med);border-radius:6px;padding:4px 10px;font-size:12px;">
+              <option value="newest">Newest first</option>
+              <option value="action">Needs action first</option>
+              <option value="court">Next court date</option>
+            </select>
             <select id="lead-filter" onchange="renderLeads()" style="background:#000;color:var(--text);border:1px solid var(--border-med);border-radius:6px;padding:4px 10px;font-size:12px;">
               <option value="all">All Active</option>
               <option value="hasatty">⚖ Has an attorney</option>
@@ -3723,7 +3729,7 @@ function _leadsKeyed(){ return !!(appData && appData.leadsKeyVersion===2); }
    URLs mean an old build never retires on its own. This fence cannot stop
    v208/v209 (they predate it), but from v212 on a build older than
    meta/minAppVersion refuses every save and says so on screen. */
-var APP_VERSION=297;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
+var APP_VERSION=298;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
 var _minAppVersionSeen=0;
 function _minAppVersionNeeded(){
   var a=Number(_minAppVersionSeen||0), b=Number((appData&&appData.minAppVersion)||0);
@@ -5623,18 +5629,50 @@ async function unmatchedDismiss(key){
 
 var _pendingUnmatchedKey=null;
 
+/* ══ v298 — LEADS SORT ══════════════════════════════════════════════════
+   Per device (localStorage). Order only: the same leads, never hidden. */
+var LEAD_SORT_LS='gamezlaw_lead_sort';
+function _v298SortGet(){
+  var v=''; try{ v=String(store.get(LEAD_SORT_LS)||''); }catch(e){}
+  return (v==='action'||v==='court')?v:'newest';
+}
+function _v298SortPick(v){
+  try{ store.set(LEAD_SORT_LS,(v==='action'||v==='court')?v:'newest'); }catch(e){}
+  renderLeads();
+}
+function _v298Newest(a,b){   /* newest added on top; a lead with no date goes last */
+  return String((b&&b.createdAt)||'').localeCompare(String((a&&a.createdAt)||''));
+}
+function _v298Cmp(mode){
+  if(mode==='action') return function(a,b){   /* the v285 order */
+    var ra=_v285Rank(a), rb=_v285Rank(b);
+    return ra!==rb ? ra-rb : _v298Newest(a,b);
+  };
+  if(mode==='court') return function(a,b){   /* soonest court date on top, no date after */
+    var ca='', cb='';
+    try{ ca=_v282NextCourt(a)||''; }catch(e){}
+    try{ cb=_v282NextCourt(b)||''; }catch(e){}
+    if(ca&&cb&&ca!==cb) return ca<cb?-1:1;
+    if(ca&&!cb) return -1;
+    if(!ca&&cb) return 1;
+    return _v298Newest(a,b);
+  };
+  return _v298Newest;
+}
+/* ══ end v298 ══ */
 function renderLeads(){
   updateLeadsBadge();
   try{ renderUnmatchedInbox(); }catch(e){ console.warn('v209 unmatched inbox:',e); }
   try{ renderLeadSourceSummary(); }catch(e){ console.warn('v209 source summary:',e); }
   var filter=document.getElementById('lead-filter')?document.getElementById('lead-filter').value:'all';
+  /* v298 — newest first by default again (v285's verdict order buried a new
+     lead under every archive / follow-up one). The Sort picker keeps v285's
+     order as "Needs action first" and adds "Next court date". */
+  var _mode298=_v298SortGet();
+  try{ var _ss298=document.getElementById('lead-sort'); if(_ss298&&_ss298.value!==_mode298) _ss298.value=_mode298; }catch(_e298){}
   var leads=(appData.leads||[]).filter(function(l){
     return _leadInFilter(l, filter);   /* v216 — "All Active" is New + Follow-Up */
-  }).sort(function(a,b){   /* v285 — what needs a decision first, newest first inside each group */
-    var ra=_v285Rank(a), rb=_v285Rank(b);
-    if(ra!==rb) return ra-rb;
-    return (b.createdAt||'').localeCompare(a.createdAt||'');
-  });
+  }).sort(_v298Cmp(_mode298));
 
   var el=document.getElementById('leads-list');
   if(!el) return;
@@ -16236,7 +16274,9 @@ var WHATSNEW_VERSIONS=[   /* future builds append {v:NNN, items:['...']} */
   '<b>Database roster check.</b> After every load the app checks that no client record has vanished from the database. If one has, a red alert names it and lets you download this computer\u2019s copy.']},
  {v:297, items:['<b>Last done.</b> Every client page now shows what was done last on the file and who did it \u2014 you, Claudia or Claude. Notes, texts, letters, payments, tasks, court dates and discovery updates all count.',
   '<b>Last done column</b> on the Clients list. Tap <b>Last done</b> to put the files nobody has touched longest at the top; tap <b>Client</b> to go back to A\u2013Z. Amber means a pending case with nothing done in 30 days.',
-  'The 5 pm email gains <b>Client files touched today</b>, <b>Claude today</b> and <b>Settings in the next 7 days</b> once the Worker update is live.']}
+  'The 5 pm email gains <b>Client files touched today</b>, <b>Claude today</b> and <b>Settings in the next 7 days</b> once the Worker update is live.']},
+ {v:298, items:['<b>Leads are newest first again.</b> A lead you just added is at the top of the list.',
+  'New <b>Sort</b> box next to the filter: <b>Newest first</b>, <b>Needs action first</b> (Archive and Follow up on top) or <b>Next court date</b>. Each device remembers its own pick.']}
 ];
 /* v261 — tap a NEW dot and it explains itself. One line each, same words as
    the card. The dot never opens the feature underneath. */
@@ -16250,7 +16290,7 @@ var WHATSNEW_TIPS={
  crimhist:{t:'Criminal History', x:'Shows a one-line \u201cBottom line\u201d punishment range, with the Bexar records folded in.'},
  letters:{t:'Letters', x:'A letter can go to several people at once \u2014 client plus family, or any typed address.'},
  texts:{t:'Texts', x:'Texting a client lets you pick which number, and each number can say whose it is.'},
- leads:{t:'Leads', x:'Each lead is its own card now. The three boxes show how old the lead is, the last follow-up, and the next court date (amber when it is within a week). Tap a card for the phone number, notes and call history. A lead that already has an attorney shows an Archive button. The line under the charge says whether an attorney is retained or court-appointed, when that was checked, and whether a criminal history workup has been done. Each card now leads with one answer: ARCHIVE, FOLLOW UP, UP TO DATE or NOT CHECKED, and the list puts the ones that need a decision first.'},
+ leads:{t:'Leads', x:'Each lead is its own card now. The three boxes show how old the lead is, the last follow-up, and the next court date (amber when it is within a week). Tap a card for the phone number, notes and call history. A lead that already has an attorney shows an Archive button. The line under the charge says whether an attorney is retained or court-appointed, when that was checked, and whether a criminal history workup has been done. Each card now leads with one answer: ARCHIVE, FOLLOW UP, UP TO DATE or NOT CHECKED, The list is newest first. Use Sort to put the ones that need a decision first, or the soonest court date.'},
  office:{t:'Office messages', x:'The message button for Mario and Claudia moved to the front of the menu. Leads now sits next to Dashboard, and Finances moved to the right. Client texts are still at the far right.'},
  acct:{t:'Accounting', x:'Add Charge tells you what is missing and accepts 2,500 or $2,500. On a flat-fee file it offers to add the flat fee too. The Payment Plan screen keeps what you type, shows a running total, and Monthly lands on the same day every month. Payment request emails show what is past due in red, not the whole balance.'},
  tasks:{t:'Tasks', x:'A new task for Claudia pops up on her screen until she taps Got it or Done. Mario sees Not seen yet, Seen or Done on each one. Urgent tasks show first in red. Hiring a client adds a \u201cFile notice of appearance\u201d task automatically.'},
@@ -16261,7 +16301,7 @@ var WHATSNEW_TIPS={
  livecases:{t:'Confirm status', x:'Pending cases with no court date ahead and none in the last six months. They are left out of the checks until Mario taps Still pending or sets the disposition. Files with no pending case no longer show in the checks at all.'},
  prevcases:{t:'Previous cases', x:'Closed, dismissed and resolved cases fold under this line so the card shows the open case. Tap to see them. History opens the old case.'}
 };
-var WHATSNEW_KEY_SINCE={leads:285,office:282,acct:282,prevcases:282,tasks:286,results:287,glance:289,axon:291,evalbehind:292,livecases:293,lastdone:297};   /* v283 re-arms Leads */   /* v282 — see _v260DotOn */
+var WHATSNEW_KEY_SINCE={leads:298,office:282,acct:282,prevcases:282,tasks:286,results:287,glance:289,axon:291,evalbehind:292,livecases:293,lastdone:297};   /* v283 re-arms Leads */   /* v282 — see _v260DotOn */
 function _v261TipClose(){ var ov=document.getElementById('v261-tip'); if(ov) ov.remove(); }
 function _v261Tip(k){
   var tip=WHATSNEW_TIPS[k]; if(!tip) return;
