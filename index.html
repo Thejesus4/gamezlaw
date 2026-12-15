@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GamezLaw v299 — Defense Practice Manager</title>
+<title>GamezLaw v300 — Defense Practice Manager</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -3729,7 +3729,7 @@ function _leadsKeyed(){ return !!(appData && appData.leadsKeyVersion===2); }
    URLs mean an old build never retires on its own. This fence cannot stop
    v208/v209 (they predate it), but from v212 on a build older than
    meta/minAppVersion refuses every save and says so on screen. */
-var APP_VERSION=299;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
+var APP_VERSION=300;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
 var _minAppVersionSeen=0;
 function _minAppVersionNeeded(){
   var a=Number(_minAppVersionSeen||0), b=Number((appData&&appData.minAppVersion)||0);
@@ -17567,7 +17567,21 @@ async function sendPayEmailJS(clientId){
   } catch(err){
     console.error('EmailJS error:',err);
     if(btn){ btn.textContent='❌ Failed — try again'; btn.disabled=false; }
-    showToast('Email failed — check connection and try again');
+    /* v300 — say WHY. The old toast blamed the connection for every failure,
+       so a refused sign-in token or a Resend rejection looked like bad wifi.
+       The reason stays on screen under the buttons until the next try. */
+    var _why300=String((err&&err.message)||err||'unknown error').slice(0,300);
+    try{
+      var _old300=document.getElementById('v300-email-why'); if(_old300) _old300.remove();
+      if(btn&&btn.parentNode){
+        var _d300=document.createElement('div'); _d300.id='v300-email-why';
+        _d300.style.cssText='flex-basis:100%;width:100%;margin-top:8px;font-size:12px;color:#f87171;text-align:right;word-break:break-word;';
+        _d300.textContent='Not sent. Reason: '+_why300;
+        btn.parentNode.appendChild(_d300);
+        try{ btn.parentNode.style.flexWrap='wrap'; }catch(_e300){}
+      }
+    }catch(_e300b){}
+    showToast('Email failed: '+_why300);
   }
 }
 
