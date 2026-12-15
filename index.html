@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GamezLaw v300 — Defense Practice Manager</title>
+<title>GamezLaw v301 — Defense Practice Manager</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -940,6 +940,155 @@ body{font-family:'DM Sans',sans-serif;background:#000000;color:var(--text);displ
     +'</div>';
     document.body.appendChild(ov);
   }
+
+  /* ══ v301 — EMAIL DELIVERY STATUS (same idea as v274 for texts) ═════════
+     Every send keeps Resend's email id and the address on its log entry:
+       entry.mail = [{id, to}]   (office copies are left out)
+     Worker v216 writes meta/emailStatus/<id>/<address key> = {s,to,why,ts}
+       s: delivered | bounced | failed | suppressed | complained
+     The app only reads that node (GUARDED_META_COLLS). Emails sent before
+     v301 have no id, so they show nothing. ═══════════════════════════════ */
+  var _V301_OFFICE=['gamez4@aol.com','cyvette_23@yahoo.com'];
+  function _v301Key(addr){ return String(addr||'').trim().toLowerCase().replace(/[^a-z0-9@_+-]/g,',').slice(0,200); }   /* must match the Worker */
+  function _v301List(x){ return Array.isArray(x)?x:(x&&typeof x==='object'?Object.values(x):[]); }
+  function _v301Mail(res, addrs){
+    var id=(res&&res.id)?String(res.id):'', out=[], seen={};
+    if(!/^[A-Za-z0-9_-]{8,80}$/.test(id)) return out;
+    [].concat(addrs||[]).forEach(function(a){
+      var e=String(a||'').trim().toLowerCase();
+      if(!e||seen[e]||_V301_OFFICE.indexOf(e)!==-1) return;
+      seen[e]=1; out.push({id:id,to:e});
+    });
+    return out;
+  }
+  /* Puts the ids on a log entry. Nothing is added when there is no id. */
+  function _v301Tag(entry, mail){ if(entry&&mail&&mail.length) entry.mail=mail; return entry; }
+  function _v301Get(m){
+    if(!m||!m.id) return null;
+    var kids=(appData.emailStatus||{})[m.id];
+    var st=kids&&kids[_v301Key(m.to)];
+    return (st&&st.s)?st:null;
+  }
+  function _v301Bad(st){ return !!st&&(st.s==='bounced'||st.s==='failed'||st.s==='suppressed'); }
+  function _v301Day(ts){ try{ return new Date(ts).toLocaleDateString('en-US',{month:'short',day:'numeric'}); }catch(e){ return ''; } }
+  /* The mark under an email in a log. '' = nothing to say yet. */
+  function _v301MarkHtml(entry){
+    var mail=_v301List(entry&&entry.mail); if(!mail.length) return '';
+    var bad=[], ok=[];
+    mail.forEach(function(m){
+      var st=_v301Get(m); if(!st) return;
+      if(_v301Bad(st)) bad.push('⚠ Not delivered — '+(st.why||'not delivered')+' ('+m.to+')');
+      else if(st.s==='complained') bad.push('⚠ Delivered, but they marked it as spam ('+m.to+')');
+      else if(st.s==='delivered') ok.push(m.to);
+    });
+    var h=bad.map(function(x){ return '<div style="font-size:11.5px;margin-top:2px;color:#e2666a;font-weight:600;word-break:break-word;">'+escHtml(x)+'</div>'; }).join('');
+    if(ok.length) h+='<div style="font-size:11.5px;margin-top:2px;color:#5f6b82;word-break:break-word;">'+escHtml('✓ Delivered'+(mail.length===1||ok.length===mail.length?(ok.length>1?' to all '+ok.length:''):' to '+ok.join(', ')))+'</div>';
+    return h;
+  }
+  /* Newest result per address, across every email. Rebuilt only when the
+     status node itself was reloaded. */
+  var _v301Ix={src:null,map:{}};
+  function _v301Last(addr){
+    var src=appData.emailStatus||null;
+    if(_v301Ix.src!==src){
+      var map={};
+      Object.keys(src||{}).forEach(function(id){
+        var kids=src[id]||{};
+        Object.keys(kids).forEach(function(k){
+          var v=kids[k]; if(!v||!v.s) return;
+          if(!map[k]||String(v.ts||'')>String(map[k].ts||'')) map[k]=v;
+        });
+      });
+      _v301Ix={src:src,map:map};
+    }
+    return _v301Ix.map[_v301Key(addr)]||null;
+  }
+  /* The address itself is the problem: its latest email bounced or was blocked. */
+  function _v301AddrBad(addr){ var st=addr?_v301Last(addr):null; return (st&&(st.s==='bounced'||st.s==='suppressed'))?st:null; }
+  function _v301AddrNote(addr){
+    var st=_v301AddrBad(addr);
+    return st?' <span title="'+escAttr(st.why||'')+'" style="color:#e2666a;font-size:11px;font-weight:600;white-space:nowrap;">⚠ bounced '+escHtml(_v301Day(st.ts))+'</span>':'';
+  }
+  function _v301SendWarn(addr){
+    var st=_v301AddrBad(addr);
+    return st?'<div class="v301-warn" style="margin-top:7px;font-size:12.5px;color:#e2666a;font-weight:600;">⚠ The last email to this address bounced on '+escHtml(_v301Day(st.ts))+(st.why?' ('+escHtml(st.why)+')':'')+'. Check it before you send.</div>':'';
+  }
+  /* What to add to a sent letter's chip in the Case File; '' when fine. */
+  function _v301DocBad(d){
+    var mail=_v301List(d&&d.sentMail), first=mail.length?_v301Get(mail[0]):null;
+    if(_v301Bad(first)) return first.s==='failed'?'not delivered':'bounced';
+    return mail.slice(1).some(function(m){ return _v301Bad(_v301Get(m)); })?'a copy bounced':'';
+  }
+  /* Every email not delivered in the last N days, newest first. */
+  function _v301Failed(days){
+    var since=Date.now()-(days||7)*86400000, who={}, out=[], src=appData.emailStatus||{};
+    function scan(log,name,kind,id){
+      _v301List(log).forEach(function(e){ _v301List(e&&e.mail).forEach(function(m){ if(m&&m.id) who[m.id]={who:name,kind:kind,id:id}; }); });
+    }
+    if(!Object.keys(src).length) return out;
+    (appData.clients||[]).forEach(function(c){ if(c) scan(c.commLog,c.name||'Unknown','client',c.id); });
+    (appData.leads||[]).forEach(function(l){ if(l) scan(l.callLog,l.name||'Lead','lead',l.id); });
+    _v301List(appData.generalLog).forEach(function(e){ if(e) scan([e],e.toName||e.toEmail||'General Correspondence','general',''); });
+    Object.keys(src).forEach(function(id){
+      var kids=src[id]||{};
+      Object.keys(kids).forEach(function(k){
+        var v=kids[k]; if(!_v301Bad(v)||(Date.parse(v.ts||'')||0)<since) return;
+        var w=who[id]||{who:v.to||'Unknown',kind:'',id:''};
+        out.push({who:w.who,kind:w.kind,id:w.id,to:v.to||'',ts:v.ts||'',why:v.why||'not delivered'});
+      });
+    });
+    out.sort(function(a,b){ return String(b.ts).localeCompare(String(a.ts)); });
+    return out;
+  }
+  function _v301DashLine(list){
+    if(!list||!list.length) return '';
+    return '<div onclick="_v301OpenList()" style="padding:10px 18px;border-top:1px solid rgba(77,184,255,0.15);font-size:12.5px;color:#e2666a;font-weight:600;cursor:pointer;">⚠ '+list.length+(list.length===1?' email':' emails')+' not delivered in the last 7 days ›'+_v260Dot('emailstatus')+'</div>';
+  }
+  function _v301Close(){ var ov=document.getElementById('v301-list'); if(ov) ov.remove(); }
+  function _v301Go(kind,id){
+    _v301Close();
+    try{
+      if(kind==='lead'){ var l=(appData.leads||[]).find(function(x){ return x&&String(x.id)===String(id); }); if(l) openLeadDetail(l.id); }
+      else if(kind==='client'){ var c=(appData.clients||[]).find(function(x){ return x&&String(x.id)===String(id); }); if(c) showView('client-detail',c.id); }
+      else if(kind==='general') openGeneralCorrespondence();
+    }catch(e){ console.warn('v301 open',e); }
+  }
+  function _v301OpenList(){
+    _v301Close();
+    var list=_v301Failed(7);
+    var rows=list.length?list.map(function(x){
+      var when='';
+      try{ when=new Date(x.ts).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true}); }catch(e){}
+      return '<div '+(x.kind?'onclick="_v301Go(\''+x.kind+'\',\''+String(x.id).replace(/[^A-Za-z0-9_-]/g,'')+'\')" ':'')+'style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid rgba(77,184,255,0.12);'+(x.kind?'cursor:pointer;':'')+'">'
+        +'<div style="min-width:0;"><div style="font-size:13px;font-weight:600;color:#fff;">'+escHtml(x.who)+(x.kind==='lead'?' <span style="color:#a78bfa;font-weight:400;font-size:11px;">lead</span>':'')+'</div>'
+        +'<div style="font-size:12px;color:#e2666a;">'+escHtml(x.why)+'</div>'
+        +(x.to&&x.to!==x.who?'<div style="font-size:12px;color:#a8d8f8;word-break:break-all;">'+escHtml(x.to)+'</div>':'')+'</div>'
+        +'<div style="font-size:11px;color:#5f6b82;white-space:nowrap;text-align:right;">'+escHtml(when)+'</div></div>';
+    }).join('')+'<div style="font-size:11.5px;color:#7a8aa8;padding:10px 0;">Fix the address on the client’s page, then send it again.</div>' : '<div class="empty-state" style="padding:12px;">Nothing undelivered in the last 7 days</div>';
+    var ov=document.createElement('div');
+    ov.id='v301-list';
+    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:3000;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;';
+    ov.addEventListener('click',function(e){ if(e.target===ov) _v301Close(); });
+    ov.innerHTML='<div onclick="event.stopPropagation()" style="background:#0c1630;border:2px solid rgba(226,102,106,0.6);border-radius:12px;width:100%;max-width:460px;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;">'
+      +'<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid rgba(226,102,106,0.3);">'
+        +'<span style="font-size:15px;font-weight:700;color:#fff;">⚠ Emails not delivered — last 7 days</span>'
+        +'<span onclick="_v301Close()" style="font-size:22px;color:#7a8aa8;cursor:pointer;padding:0 6px;min-width:32px;text-align:center;">✕</span></div>'
+      +'<div style="overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 16px;">'+rows+'</div>'
+    +'</div>';
+    document.body.appendChild(ov);
+  }
+  /* A Claude draft's Case File title is also its email subject. Take off the
+     filing words at the two ends only: "Client letter — X DRAFT" → "X". */
+  function _v301Subject(raw){
+    var s=String(raw||'').replace(/\s+/g,' ').trim();
+    if(!s) return '';
+    var t=s.replace(/(?:^|[\s—–:-]+)[(\[]?DRAFT(?:\s*(?:v|ver|version)?\.?\s*\d+)?[)\]]?(?:\s*\([^()]*\))?\s*$/,'')
+       .replace(/(?:^|\s*[—–-]\s*|\s*(?=[(\[]))[(\[]?draft(?:\s*(?:v|ver|version)?\.?\s*\d+)?[)\]]?\s*$/i,'').trim();
+    t=t.replace(/^(?:client|court)\s+letter\s*(?:[—–:-]+\s*|$)/i,'');
+    if(!t) return 'Letter from GAMEZ LAW';
+    return t===s?s:t.charAt(0).toUpperCase()+t.slice(1);
+  }
+  /* ══ end v301 ══ */
 
   async function sendResendEmail(to, subject, html, attachments, cc, bcc){
     var payload={to:to,subject:subject,html:html};
@@ -3594,7 +3743,7 @@ var GUARDED_CLIENT_COLLS = ['commLog','payments','charges','events','claudeDocs'
    hints the Worker wrote in the last 60 seconds — the v209 bug reappearing
    under a new name, and it would quietly break the reply routing this build
    exists to fix. ANY new Worker-written meta collection belongs on this list. */
-var GUARDED_META_COLLS = ['inboundUnmatched','outboundUnfiled','leadMessages','lastOutboundByPhone','secretaryLastSeen','caseFilePing','smsStatus'];   /* v274 — smsStatus: Twilio delivery results, Worker v208 writes it */   /* v235 — caseFilePing: written only by its own .set() */   /* v223 — secretaryLastSeen */
+var GUARDED_META_COLLS = ['inboundUnmatched','outboundUnfiled','leadMessages','lastOutboundByPhone','secretaryLastSeen','caseFilePing','smsStatus','emailStatus'];   /* v301 — emailStatus: Resend delivery results, Worker v216 writes it */   /* v274 — smsStatus: Twilio delivery results, Worker v208 writes it */   /* v235 — caseFilePing: written only by its own .set() */   /* v223 — secretaryLastSeen */
 
 /* ══ v223 — TASKS, ONE AT A TIME ═══════════════════════════════════════════
    Until now every task change rewrote the WHOLE list (metaSet → .set()). Two
@@ -3729,7 +3878,7 @@ function _leadsKeyed(){ return !!(appData && appData.leadsKeyVersion===2); }
    URLs mean an old build never retires on its own. This fence cannot stop
    v208/v209 (they predate it), but from v212 on a build older than
    meta/minAppVersion refuses every save and says so on screen. */
-var APP_VERSION=300;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
+var APP_VERSION=301;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
 var _minAppVersionSeen=0;
 function _minAppVersionNeeded(){
   var a=Number(_minAppVersionSeen||0), b=Number((appData&&appData.minAppVersion)||0);
@@ -5034,7 +5183,7 @@ async function sendLeadEmail(leadId){
   var btn=document.getElementById('lead-em-send');
   if(btn){ btn.disabled=true; btn.textContent='Sending…'; }
   try{
-    await sendResendEmail(tos[0].email, subject, buildLetterheadEmail(_followupBodyHtml(body)),
+    var _r301=await sendResendEmail(tos[0].email, subject, buildLetterheadEmail(_followupBodyHtml(body)),
       atts.length?atts:undefined,
       tos.length>1?tos.slice(1).map(function(t){ return t.email; }):undefined,
       ['gamez4@aol.com']);
@@ -5052,6 +5201,7 @@ async function sendLeadEmail(leadId){
       try{ entry.attachments=await archiveLetterAttachments(atts,'lead-'+l.id); }
       catch(e){ console.warn('v272 attachment archive:',e); entry.attachments=atts.map(function(a){ return {name:a.filename}; }); }
     }
+    _v301Tag(entry,_v301Mail(_r301,tos.map(function(t){ return t.email; })));   /* v301 */
     if(!Array.isArray(l.callLog)) l.callLog=[];
     l.callLog.push(entry);
     await saveData();
@@ -5152,9 +5302,9 @@ async function sendLeadFollowupEmail(leadId,tplId,pickIdx){
   if(!tpl){ showToast('Template not found'); return; }
   var body=tpl.email(_leadFirstName(l));
   try{
-    await sendResendEmail(_to.email,tpl.emailSubject,buildLetterheadEmail(_followupBodyHtml(body)));   /* v272 */
+    var _r301=await sendResendEmail(_to.email,tpl.emailSubject,buildLetterheadEmail(_followupBodyHtml(body)));   /* v272 */
     if(!Array.isArray(l.callLog)) l.callLog=[];
-    l.callLog.push({id:uid(),date:todayStr(),ts:new Date().toISOString(),text:'📨 Follow-up email sent ('+tpl.label+') to '+_to.name+' · '+_to.email+'\nSubject: '+tpl.emailSubject+'\n\n'+body,by:(currentRole==='attorney'?'Mario Gámez':'Claudia'),type:'Follow-up'});   /* v219 — the words, not just the template name */
+    l.callLog.push(_v301Tag({id:uid(),date:todayStr(),ts:new Date().toISOString(),text:'📨 Follow-up email sent ('+tpl.label+') to '+_to.name+' · '+_to.email+'\nSubject: '+tpl.emailSubject+'\n\n'+body,by:(currentRole==='attorney'?'Mario Gámez':'Claudia'),type:'Follow-up'},_v301Mail(_r301,_to.email)));   /* v219 — the words, not just the template name */
     var _due=_leadFollowupReminder(l,tplId);
     await saveData();
     openLeadDetail(leadId);
@@ -6496,6 +6646,7 @@ function _renderLeadCallLog(l){
         +'</div>';
     } else {
       h+='<div style="font-size:13px;color:#c8e8ff;white-space:pre-wrap;'+(_lwIsLong(e)?'max-height:7.6em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent);':'')+'">'+escHtml(e.text||'')+'</div>';   /* v271 — long notes fold */
+      h+=_v301MarkHtml(e);   /* v301 */
       if(e.attachments&&e.attachments.length){   /* v272 — sent files, tappable */
         h+='<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;">'+e.attachments.map(function(a){
           return (a&&a.url)?'<a href="'+escAttr(a.url)+'" target="_blank" rel="noopener" style="font-size:11px;color:#7dd3fc;text-decoration:none;border:1px solid rgba(77,184,255,0.3);border-radius:6px;padding:2px 8px;background:rgba(77,184,255,0.08);">📎 '+escHtml(a.name||'file')+'</a>'
@@ -10911,8 +11062,8 @@ function renderClientDetail(id){
             if(c.email&&all.indexOf(c.email)===-1) all.unshift(c.email);
             if(!all.length) return '<div class="dh-info-row"><div class="dh-info-key">Email</div><div class="dh-info-val">—</div></div>';
             var moreE=all.length-1;
-            return '<div class="dh-info-row"><div class="dh-info-key">Email</div><div class="dh-info-val"><a href="mailto:'+escHtml(all[0])+'" style="color:#4a9edd;text-decoration:none;">'+escHtml(all[0])+'</a>'+_v256EmNote(c,all[0])
-              +(moreE>0?' <span onclick="var e=document.getElementById(\'v249-em-'+id+'\');e.style.display=e.style.display===\'none\'?\'block\':\'none\';" style="color:#7a8aa8;font-size:11px;cursor:pointer;">+'+moreE+' more ▾</span><div id="v249-em-'+id+'" style="display:none;">'+all.slice(1).map(function(a){ return '<div style="margin-top:2px;font-size:12px;"><a href="mailto:'+escHtml(a)+'" style="color:#4a9edd;text-decoration:none;">'+escHtml(a)+'</a>'+_v256EmNote(c,a)+'</div>'; }).join('')+'</div>':'')
+            return '<div class="dh-info-row"><div class="dh-info-key">Email</div><div class="dh-info-val"><a href="mailto:'+escHtml(all[0])+'" style="color:#4a9edd;text-decoration:none;">'+escHtml(all[0])+'</a>'+_v256EmNote(c,all[0])+_v301AddrNote(all[0])
+              +(moreE>0?' <span onclick="var e=document.getElementById(\'v249-em-'+id+'\');e.style.display=e.style.display===\'none\'?\'block\':\'none\';" style="color:#7a8aa8;font-size:11px;cursor:pointer;">+'+moreE+' more ▾</span><div id="v249-em-'+id+'" style="display:none;">'+all.slice(1).map(function(a){ return '<div style="margin-top:2px;font-size:12px;"><a href="mailto:'+escHtml(a)+'" style="color:#4a9edd;text-decoration:none;">'+escHtml(a)+'</a>'+_v256EmNote(c,a)+_v301AddrNote(a)+'</div>'; }).join('')+'</div>':'')
               +'</div></div>';
           })()
         +'<div class="dh-info-row"><div class="dh-info-key">DOB</div><div class="dh-info-val">'+(hdrDob||'—')+'</div></div>'
@@ -11501,7 +11652,7 @@ function renderClientDetail(id){
     <!-- COMMUNICATION LOG -->
     <div class="info-section" data-sec="comm" id="section-comm-${id}">
       <div class="info-header collapse-toggle" onclick="toggleCollapse('comm-body-${id}','comm-arrow-${id}')">
-        📞 Communication Log
+        📞 Communication Log${_v260Dot('emailstatus')}
         <span style="flex:1;"></span>
         <span class="edit-icon" onclick="event.stopPropagation();openModal('add-comm',${id})">+ Log</span>
         <span class="edit-icon" onclick="event.stopPropagation();openModal('log-incoming-email',${id})" style="margin-left:4px;">&#128229; Email In</span>
@@ -11899,9 +12050,10 @@ function renderNewTexts(){
   if(cntEl) cntEl.textContent=total;
   /* v274 — the card also shows for undelivered texts, with nothing unread. */
   var _v274F=[]; try{ _v274F=_v274Failed(7); }catch(e){ console.warn('v274 failed scan',e); }
-  if(!items.length&&!_v274F.length){ card.style.display='none'; listEl.innerHTML=''; return; }
+  var _v301F=[]; try{ _v301F=_v301Failed(7); }catch(e){ console.warn('v301 failed scan',e); }
+  if(!items.length&&!_v274F.length&&!_v301F.length){ card.style.display='none'; listEl.innerHTML=''; return; }
   card.style.display='block';
-  if(!items.length){ listEl.innerHTML=_v274DashLine(_v274F); return; }
+  if(!items.length){ listEl.innerHTML=_v274DashLine(_v274F)+_v301DashLine(_v301F); return; }
   listEl.innerHTML=items.map(function(it){
     if(it.kind==='parked') return _v218ParkedRow(it.u);
     /* v211 — a row is a client or a lead. Handlers differ; the rest is shared. */
@@ -11928,7 +12080,7 @@ function renderNewTexts(){
         +'<button class="btn btn-ghost btn-sm" style="color:#38bdf8;border-color:rgba(56,189,248,0.4);" onclick="'+_readFn+'">✓ Read</button>'
       +'</div>'
     +'</div>';
-  }).join('')+_v274DashLine(_v274F);   /* v274 */
+  }).join('')+_v274DashLine(_v274F)+_v301DashLine(_v301F);   /* v274, v301 */
 }
 
 /* v218 — one waiting message on the dashboard. Same buttons as the Leads page,
@@ -12382,6 +12534,7 @@ function renderCommLog(c,id){
         +(entry.contactWith?'<div style="font-size:12px;color:#c8b8f8;margin-top:2px;">With: '+escHtml(entry.contactWith)+'</div>':'')
         +(entry.notes?_commNoteHtml(entry.notes):'')
         +(entry.note?_commNoteHtml(_inNoteText(entry,isIncoming)):'')
+        +(isIncoming?'':_v301MarkHtml(entry))   /* v301 */
         +((entry.attachments&&entry.attachments.length)?'<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:6px;">'+entry.attachments.map(function(a){ return (a&&a.url)?'<a href="'+escAttr(a.url)+'" target="_blank" rel="noopener" onclick="event.stopPropagation();" style="display:inline-flex;align-items:center;gap:4px;font-size:11px;background:rgba(77,184,255,0.12);border:1px solid rgba(77,184,255,0.4);border-radius:6px;padding:2px 8px;color:#4db8ff;text-decoration:none;">&#128206; '+escHtml((a&&a.name)||'file')+'</a>':'<span title="Attached — saved copy not available to reopen" style="display:inline-flex;align-items:center;gap:4px;font-size:11px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:2px 8px;color:#9fb0c0;">&#128206; '+escHtml((a&&a.name)||'file')+'</span>'; }).join('')+'</div>':'')
         +'<div style="font-size:11px;color:#4a9edd;margin-top:2px;">By: '+(entry.by||'Attorney')+'</div>'
       +'</div>'
@@ -16314,12 +16467,15 @@ var WHATSNEW_VERSIONS=[   /* future builds append {v:NNN, items:['...']} */
   'The 5 pm email gains <b>Client files touched today</b>, <b>Claude today</b> and <b>Settings in the next 7 days</b> once the Worker update is live.']},
  {v:298, items:['<b>Leads are newest first again.</b> A lead you just added is at the top of the list.',
   'New <b>Sort</b> box next to the filter: <b>Newest first</b>, <b>Needs action first</b> (Archive and Follow up on top) or <b>Next court date</b>. Each device remembers its own pick.']},
- {v:299, items:['<b>Last follow-up on a lead now counts the texts you send</b>, from the app or from your phone. The box says <b>text</b> when that was the last thing. A text the lead sends you does not count.']}
+ {v:299, items:['<b>Last follow-up on a lead now counts the texts you send</b>, from the app or from your phone. The box says <b>text</b> when that was the last thing. A text the lead sends you does not count.']},
+ {v:301, items:['<b>The app now tells you when an email didn\u2019t reach someone.</b> Look for \u2713 Delivered or \u26A0 Not delivered under each email in the Communication Log, and a line on the Dashboard when one bounced. Emails sent before this update show no mark.',
+  'You can also <b>edit the subject</b> before you send a letter. \u201cClient letter\u201d and \u201cDRAFT\u201d come off by themselves.']}
 ];
 /* v261 — tap a NEW dot and it explains itself. One line each, same words as
    the card. The dot never opens the feature underneath. */
 var WHATSNEW_DOT_DAYS=10;   /* v261 — Mario: \u201cstay up for at least a week or so\u201d \u2192 10 days per device */
 var WHATSNEW_TIPS={
+ emailstatus:{t:'Did the email arrive?', x:'Each email you send now shows \u2713 Delivered or \u26A0 Not delivered with the reason. A bad address is also marked on the client\u2019s page and before you send to it again.'},
  lastdone:{t:'Last done', x:'What was done last on each file and who did it. Tap the column title to sort by it. Amber = a pending case with nothing done in 30 days.'},
  contact:{t:'Contact Info', x:'Every phone and email on the file \u2014 the client\u2019s and the family\u2019s \u2014 with Text / Call / Email buttons. Tap the Contact Info title to open it.'},
  people:{t:'People &amp; Family', x:'Family and contacts are full records now: who pays the bill, emergency contact, their own phones, emails and notes.'},
@@ -16339,7 +16495,7 @@ var WHATSNEW_TIPS={
  livecases:{t:'Confirm status', x:'Pending cases with no court date ahead and none in the last six months. They are left out of the checks until Mario taps Still pending or sets the disposition. Files with no pending case no longer show in the checks at all.'},
  prevcases:{t:'Previous cases', x:'Closed, dismissed and resolved cases fold under this line so the card shows the open case. Tap to see them. History opens the old case.'}
 };
-var WHATSNEW_KEY_SINCE={leads:299,office:282,acct:282,prevcases:282,tasks:286,results:287,glance:289,axon:291,evalbehind:292,livecases:293,lastdone:297};   /* v283 re-arms Leads */   /* v282 — see _v260DotOn */
+var WHATSNEW_KEY_SINCE={leads:299,office:282,acct:282,prevcases:282,tasks:286,results:287,glance:289,axon:291,evalbehind:292,livecases:293,lastdone:297,emailstatus:301};   /* v283 re-arms Leads */   /* v282 — see _v260DotOn */
 function _v261TipClose(){ var ov=document.getElementById('v261-tip'); if(ov) ov.remove(); }
 function _v261Tip(k){
   var tip=WHATSNEW_TIPS[k]; if(!tip) return;
@@ -17467,7 +17623,7 @@ async function previewPayEmail(clientId){
   const overlay=document.getElementById('modal-overlay');
   title.textContent='👁 Email Preview — '+c.name;
   body.innerHTML='<div style="background:#fff;border-radius:8px;padding:8px;border:1px solid #e5e7eb;max-height:460px;overflow-y:auto;">'+htmlBody+'</div>'
-    +'<div style="margin-top:10px;font-size:12px;color:#4a9edd;">To: '+escHtml(_ptE.who+' <'+_ptE.email+'>')+'&nbsp;&nbsp;|&nbsp;&nbsp;Subject: Payment Request — GÁMEZ LAW</div>';
+    +'<div style="margin-top:10px;font-size:12px;color:#4a9edd;">To: '+escHtml(_ptE.who+' <'+_ptE.email+'>')+'&nbsp;&nbsp;|&nbsp;&nbsp;Subject: Payment Request — GÁMEZ LAW</div>'+_v301SendWarn(_ptE.email);
   footer.innerHTML='<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>'
     +'<button class="btn btn-primary" id="pay-email-btn" onclick="sendPayEmailJS('+clientId+')" style="background:#4db8ff;color:#000;font-weight:800;">📧 Send Email</button>';
   overlay.classList.add('open');
@@ -17480,6 +17636,7 @@ async function sendPayEmailJS(clientId){
   const emailNote=window._previewPayNote||'';
   const btn=document.getElementById('pay-email-btn');
   if(btn){btn.textContent='Sending…';btn.disabled=true;}
+  try{ var _w301=document.getElementById('v300-email-why'); if(_w301) _w301.remove(); }catch(_e301){}   /* v301 */
   const tc=totalCharged(c),tp=totalPaid(c),bal=tc-tp;
   const plan=c.paymentPlan||[];
   const payments=[...(c.payments||[])].sort((a,b)=>a.date.localeCompare(b.date));
@@ -17557,10 +17714,10 @@ async function sendPayEmailJS(clientId){
     +'</div>';
   try{
     // Single send: client as primary, attorney CC'd on the same email so the copy can't fail independently
-    await sendResendEmail(_ptJ.email,'Payment Request — GÁMEZ LAW',htmlBody,undefined,['gamez4@aol.com']);
+    var _r301=await sendResendEmail(_ptJ.email,'Payment Request — GÁMEZ LAW',htmlBody,undefined,['gamez4@aol.com']);
     if(btn){ btn.textContent='✓ Sent!'; }
     var logC=getClient(clientId)||c;
-    await appendCommEntry((logC&&logC.id)||(c&&c.id),{id:uid(),type:'Payment Request - Email',date:todayStr(),by:currentRole==='attorney'?'Mario Gámez':'Claudia',note:'Payment request emailed to '+(_ptJ.isClient?'':_ptJ.who+' ')+_ptJ.email,sentHtml:htmlBody}).catch(function(e){ console.error(e); try{showToast('\u26A0 Sent but NOT logged');}catch(_){} });
+    await appendCommEntry((logC&&logC.id)||(c&&c.id),_v301Tag({id:uid(),type:'Payment Request - Email',date:todayStr(),by:currentRole==='attorney'?'Mario Gámez':'Claudia',note:'Payment request emailed to '+(_ptJ.isClient?'':_ptJ.who+' ')+_ptJ.email,sentHtml:htmlBody},_v301Mail(_r301,_ptJ.email))).catch(function(e){ console.error(e); try{showToast('\u26A0 Sent but NOT logged');}catch(_){} });
     await saveData();
     showToast('Payment request emailed to '+_ptJ.email);
     setTimeout(function(){ closeModal(); },1500);
@@ -17575,10 +17732,11 @@ async function sendPayEmailJS(clientId){
       var _old300=document.getElementById('v300-email-why'); if(_old300) _old300.remove();
       if(btn&&btn.parentNode){
         var _d300=document.createElement('div'); _d300.id='v300-email-why';
-        _d300.style.cssText='flex-basis:100%;width:100%;margin-top:8px;font-size:12px;color:#f87171;text-align:right;word-break:break-word;';
+        _d300.style.cssText='flex-basis:100%;width:100%;margin-bottom:4px;font-size:13px;font-weight:600;color:#f87171;text-align:left;word-break:break-word;';
         _d300.textContent='Not sent. Reason: '+_why300;
-        btn.parentNode.appendChild(_d300);
+        btn.parentNode.insertBefore(_d300,btn.parentNode.firstChild);   /* v301 — above the buttons */
         try{ btn.parentNode.style.flexWrap='wrap'; }catch(_e300){}
+        try{ btn.scrollIntoView({block:'end'}); }catch(_e301b){}   /* v301 — the popup scrolls on an iPad */
       }
     }catch(_e300b){}
     showToast('Email failed: '+_why300);
@@ -20396,7 +20554,7 @@ function printCaseFileDoc(clientId,did){
 }
 function openCaseFileInLetters(clientId,did){
   var d=_cfFind(clientId,did); if(!d) return;
-  window._claudeDraft={clientId:clientId, docId:d.id, body:d.body||'', subject:d.subject||d.title||'', cause:d.cause||''};
+  window._claudeDraft={clientId:clientId, docId:d.id, body:d.body||'', subject:_v301Subject(d.subject||d.title), cause:d.cause||''};   /* v301 — no "DRAFT" in the subject */
   showView('letters');
   setTimeout(function(){
     var sel=document.getElementById('letter-client-sel');
@@ -20539,7 +20697,7 @@ function _cfPurgeExpired(c){
    3. Email or Print as usual — the letter logs to the comm log the normal
       way, and the Case File copy flips to "✓ Emailed/Printed <date>" and
       leaves the dashboard. Marked through setClientEntry (one child write).  */
-async function _v233MarkDraftSent(clientId, how){
+async function _v233MarkDraftSent(clientId, how, mail){
   var d=window._claudeDraft;
   if(!d||!d.docId||String(d.clientId)!==String(clientId)) return;
   if(selectedLetterTemplate!=='claude-draft') return;
@@ -20548,6 +20706,7 @@ async function _v233MarkDraftSent(clientId, how){
   if(!doc||doc.status==='sent') return;
   var upd=Object.assign({},doc,{status:'sent',sentHow:how,sentAt:new Date().toISOString(),
     sentBy:currentRole==='attorney'?'Mario Gámez':'Claudia'});
+  if(mail&&mail.length) upd.sentMail=mail;   /* v301 — lets the chip say it bounced */
   /* v240 — what went out is what the editor held, not the original draft.
      Save the hand-edited text back with the old wording in history, the
      same way Revise-with-Claude does. */
@@ -20670,6 +20829,8 @@ function _v275PostponedHtml(pp){
 }
 function _v275Chip(d){
   var s='font-size:10px;border-radius:8px;padding:0 6px;';
+  var _b301=d.status==='sent'?_v301DocBad(d):'';   /* v301 */
+  if(_b301) return '<span style="'+s+'color:#e2666a;border:1px solid rgba(226,102,106,0.6);">⚠ '+escHtml(d.sentHow||'Sent')+(d.sentAt?' '+escHtml(String(d.sentAt).slice(0,10)):'')+' · '+_b301+'</span>';
   if(d.status==='sent') return '<span style="'+s+'color:#4ade80;border:1px solid rgba(74,222,128,0.5);">✓ '+escHtml(d.sentHow||'Sent')+(d.sentAt?' '+escHtml(String(d.sentAt).slice(0,10)):'')+'</span>';
   if(d.status==='canceled') return '<span style="'+s+'color:#8a9aaa;border:1px solid rgba(138,154,170,0.5);">Canceled'+(d.canceledAt?' '+escHtml(String(d.canceledAt).slice(0,10)):'')+'</span>';
   if(_v275IsPostponed(d)) return '<span style="'+s+'color:#fbbf24;border:1px solid rgba(251,191,36,0.5);">⏸ Postponed to '+escHtml(_v275Short(d.postponeUntil))+'</span>';
@@ -21365,6 +21526,7 @@ function openGeneralCorrespondence(){
           +'<div style="font-size:13px;font-weight:600;color:#c8e8ff;">'+escHtml(e.toName||e.toEmail||'(no recipient)')+'</div>'
           +'<div style="font-size:11px;color:#7fd4e0;">'+escHtml(e.toEmail||'')+' &#183; '+fmtDate(e.date)+' &#183; '+escHtml(e.by||'')+'</div>'
           +'<div style="font-size:12px;color:rgba(200,232,255,0.75);margin-top:3px;">'+escHtml(e.note||'')+'</div>'
+          +_v301MarkHtml(e)   /* v301 */
           +atts
           +'<div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap;">'+viewBtn
             +'<span onclick="openMoveGeneralToClient(\''+e.id+'\')" style="cursor:pointer;font-size:11px;padding:2px 8px;border-radius:4px;border:1px solid rgba(74,222,128,0.45);color:#4ade80;white-space:nowrap;">&#8594; Move to client</span>'
@@ -21468,7 +21630,7 @@ function _v243RenderCc(){
       +'<div><div style="font-size:13px;color:#c8e8ff;">'+escHtml(String(ct.name||ct.email))
         +(ct.tag?' <span style="font-size:10px;color:#4a9edd;border:1px solid rgba(77,184,255,.35);border-radius:8px;padding:0 6px;margin-left:4px;">'+escHtml(String(ct.tag))+'</span>':'')
         +(ct.pay?' <span style="font-size:10px;color:#4ade80;border:1px solid rgba(74,222,128,.4);border-radius:8px;padding:0 6px;margin-left:4px;">💰 Pays</span>':'')+'</div>'
-      +'<div style="font-size:11px;color:#4a9edd;">'+escHtml(String(ct.email))+'</div></div>'
+      +'<div style="font-size:11px;color:#4a9edd;">'+escHtml(String(ct.email))+_v301AddrNote(ct.email)+'</div></div>'
       +'</label>';
   }).join(''):'<div style="font-size:12px;color:#4a9edd;padding:4px 2px 8px;">No other emails on this file.</div>';
   var n=1+st.list.filter(function(x){ return x._on; }).length;
@@ -21618,6 +21780,12 @@ async function emailLetter(){
   var ccHtml='<div style="margin-bottom:16px;">'
     +'<div style="font-size:11px;color:#4a9edd;text-transform:uppercase;letter-spacing:.8px;margin-bottom:8px;">Primary Recipient</div>'
     +'<div style="font-size:13px;color:#c8e8ff;padding:8px 12px;background:rgba(77,184,255,0.08);border-radius:6px;">'+escHtml(recipName)+' &lt;'+escHtml(recipEmail)+'&gt;</div>'
+    +_v301SendWarn(recipEmail)
+    +'</div>'
+    /* v301 — what is in this box is what goes out and what gets logged */
+    +'<div style="margin-bottom:16px;">'
+    +'<div style="font-size:11px;color:#4a9edd;text-transform:uppercase;letter-spacing:.8px;margin-bottom:8px;">Subject</div>'
+    +'<input type="text" id="ltr-subject" maxlength="200" spellcheck="true" style="width:100%;box-sizing:border-box;padding:9px 11px;font-size:16px;border-radius:6px;" value="'+escAttr(subject||'Letter from GAMEZ LAW')+'">'
     +'</div>';
   /* v243 — copies: every email on the file + "Add an address" (this letter only). */
   window._v243Cc={list:ccContacts, primary:String(recipEmail||'').trim().toLowerCase()};
@@ -21662,6 +21830,8 @@ async function sendLetterWithCC(){
     if(String(_typedEl.value||'').trim()){ showToast('⚠ Check the address in the Add box'); return; }
   }
   var c=data.c,subject=data.subject,htmlBody=data.htmlBody,ccContacts=data.ccContacts;
+  var _sj301=document.getElementById('ltr-subject');   /* v301 — read before the popup closes */
+  if(_sj301) subject=String(_sj301.value||'').replace(/\s+/g,' ').trim()||'Letter from GAMEZ LAW';
   var attachments=data.attachments||[];
   /* v243 — the copies are what is ticked, de-duplicated, valid, 10 at most. */
   var _ccPick=_v243PickedCc(data.recipEmail, ccContacts);
@@ -21675,7 +21845,7 @@ async function sendLetterWithCC(){
     var hasAttachments=attachments&&attachments.length>0;
     var ccEmails=checkedCCs.map(function(ct){return ct.email.trim();});
     // Single send — BCC gamez4@aol.com on every outgoing letter
-    await sendResendEmail(
+    var _r301=await sendResendEmail(
       data.recipEmail,
       subject||'Letter from GAMEZ LAW',
       htmlBody,
@@ -21683,6 +21853,7 @@ async function sendLetterWithCC(){
       ccEmails.length?ccEmails:undefined,
       ['gamez4@aol.com']
     );
+    var _m301=_v301Mail(_r301,[data.recipEmail].concat(ccEmails));   /* v301 */
     if(emailBtn){emailBtn.textContent='Sent!';setTimeout(function(){emailBtn.textContent='Email';emailBtn.disabled=false;},2500);}
     /* v243 — was ' + CC: …', and the log lines added ' - CC:' in front of it ("CC: + CC:"). */
     var ccMsg=checkedCCs.length?' — also to '+checkedCCs.map(_v243Who).join(', '):'';showToast('Sent to '+data.recipEmail+(checkedCCs.length?' + '+checkedCCs.length+' cop'+(checkedCCs.length===1?'y':'ies'):''));
@@ -21692,6 +21863,7 @@ async function sendLetterWithCC(){
       var logCid=data.c.id||null;
       var logC=(logCid?getClient(logCid):null)||data.c;
       var newEntry={id:uid(),type:'Email',date:todayStr(),ts:new Date().toISOString(),by:currentRole==='attorney'?'Mario Gámez':'Claudia',note:'Letter to '+data.recipName+': '+(subject||'Letter')+ccMsg,sentHtml:htmlBody};
+      _v301Tag(newEntry,_m301);
       if(checkedCCs.length) newEntry.ccTo=checkedCCs.map(function(x){ return x.email; });   /* v243 */
       _sentHtmlStore[newEntry.id]=htmlBody;
       // Archive any attachments to Storage so they can be reviewed/opened later from the log
@@ -21701,7 +21873,7 @@ async function sendLetterWithCC(){
       }
       try{
         await appendCommEntry(logCid, newEntry);
-        try{ await _v233MarkDraftSent(logCid,'Emailed'); }catch(e){ console.warn('v233 mark sent',e); }
+        try{ await _v233MarkDraftSent(logCid,'Emailed',_m301); }catch(e){ console.warn('v233 mark sent',e); }
         if(state.view==='client-detail'&&String(state.currentClientId)===String(logCid)) renderClientDetail(logCid);
       }catch(logErr){
         console.error('Comm log write failed:', logErr);
@@ -21718,6 +21890,7 @@ async function sendLetterWithCC(){
           toName:data.recipName||'',toEmail:data.recipEmail||'',
           note:'Letter to '+(data.recipName||data.recipEmail||'recipient')+': '+(subject||'Letter')+ccMsg,   /* v243 */
           sentHtml:htmlBody};
+        _v301Tag(gEntry,_m301);   /* v301 */
         _sentHtmlStore[gEntry.id]=htmlBody;
         if(attachments&&attachments.length){
           try{ gEntry.attachments=await archiveLetterAttachments(attachments,'general'); }
@@ -22284,8 +22457,8 @@ async function sendEventReminder(clientId, evId){
         if(result&&result.fallback){ if(!result.notDelivered) showToast('Text failed to send'); return; }   /* v274 */
         if(typeof logOutboundText==='function') logOutboundText(c,clientId,txt,result);   /* v274 */
       } else {
-        await sendResendEmail(email,'Court Reminder — GÁMEZ LAW',buildLetterheadEmail(escHtml(emailBody)));
-        await appendCommEntry(clientId,{id:uid(),type:'Email',dir:'out',date:todayStr(),ts:new Date().toISOString(),by:(currentRole==='attorney'?'Mario Gámez':'Claudia'),body:'Court reminder (email) — '+(ev.type||'court date')+' '+ev.date,note:'Court reminder emailed'}).catch(function(e){ console.error('comm log failed',e); try{showToast('\u26A0 Sent but NOT logged');}catch(_){} });
+        var _r301=await sendResendEmail(email,'Court Reminder — GÁMEZ LAW',buildLetterheadEmail(escHtml(emailBody)));
+        await appendCommEntry(clientId,_v301Tag({id:uid(),type:'Email',dir:'out',date:todayStr(),ts:new Date().toISOString(),by:(currentRole==='attorney'?'Mario Gámez':'Claudia'),body:'Court reminder (email) — '+(ev.type||'court date')+' '+ev.date,note:'Court reminder emailed'},_v301Mail(_r301,email))).catch(function(e){ console.error('comm log failed',e); try{showToast('\u26A0 Sent but NOT logged');}catch(_){} });
       }
       ev.reminderSentDate=todayStr();
       ev.reminderSentFor=ev.date;
@@ -24052,13 +24225,13 @@ async function _v243RemindFamily(c, ev){
     var f=fam[i], who=f.name+(f.relationship?' ('+f.relationship+')':'');
     try{
       var body=_v243FamilyEmailBody(getFirstName(f.name), clientFirst, datePhrase, ev.court||'', ct.floor||ev.floor||'');
-      await sendResendEmail(f.email,'Court Reminder — GÁMEZ LAW',buildLetterheadEmail(escHtml(body)));
+      var _r301=await sendResendEmail(f.email,'Court Reminder — GÁMEZ LAW',buildLetterheadEmail(escHtml(body)));
       res.sent++;
       try{
-        await appendCommEntry(c.id,{id:uid(),type:'Email',dir:'out',date:todayStr(),ts:new Date().toISOString(),
+        await appendCommEntry(c.id,_v301Tag({id:uid(),type:'Email',dir:'out',date:todayStr(),ts:new Date().toISOString(),
           by:(currentRole==='attorney'?'Mario Gámez':'Claudia'),
           body:'Court reminder (email, family) — '+(ev.type||'court date')+' '+(ev.date||''),
-          note:'Court reminder emailed to '+who+' <'+f.email+'>'});
+          note:'Court reminder emailed to '+who+' <'+f.email+'>'},_v301Mail(_r301,f.email)));
       }catch(e){ res.notLogged++; console.error('v243 family reminder not logged',e); }
     }catch(e){ res.failed++; console.warn('v243 family reminder failed for '+f.email, e); }
   }
@@ -24291,19 +24464,19 @@ async function sendSelectedCourtReminders(){
         if(c) logOutboundText(c,cid,msg,result);   /* v274 */
         if(_markCourtReminded(c,ev,b.dataset.evids)) touched=true;
       } else if(channel==='email'){
-        await sendResendEmail(email,'Court Reminder — GÁMEZ LAW',buildLetterheadEmail(escHtml(emsg)));
+        var _r301=await sendResendEmail(email,'Court Reminder — GÁMEZ LAW',buildLetterheadEmail(escHtml(emsg)));
         emailsSent++;
         /* v193: this branch sent the email, counted it, and marked the client reminded —
            but never wrote a comm log entry. The text branch directly above has always
            called logOutboundText(). The v192 note claiming the batch path "was already
            correct" was only true for texts; every batch court reminder sent by EMAIL
            went out unlogged. Same failure family as the v192 dataset-string bug above. */
-        await appendCommEntry((c&&c.id)||cid,{
+        await appendCommEntry((c&&c.id)||cid,_v301Tag({
           id:uid(),type:'Email',dir:'out',date:todayStr(),ts:new Date().toISOString(),
           by:(currentRole==='attorney'?'Mario Gámez':'Claudia'),
           body:'Court reminder (email, batch) — '+((ev&&ev.type)||'court date')+' '+((ev&&ev.date)||''),
           note:'Court reminder emailed to '+email
-        }).catch(function(e){ console.error('batch comm log failed for '+name+':',e); notLogged++; });
+        },_v301Mail(_r301,email))).catch(function(e){ console.error('batch comm log failed for '+name+':',e); notLogged++; });
         if(_markCourtReminded(c,ev,b.dataset.evids)) touched=true;
       }
       if(c&&ev){ var _fr=await _v243RemindFamily(c,ev); famRes.sent+=_fr.sent; famRes.failed+=_fr.failed; famRes.notLogged+=_fr.notLogged; }   /* v243 */
@@ -24532,8 +24705,9 @@ async function sendCourtReminderEmail(email,name,msg,clientId,evIds){
      comm log entry, no save. So every client reminded by email came back in the banner
      the next day, and the day after. Same bug the Text button had before v177.
      The batch "Send Selected" path was already correct; only this one was missed. */
+  var _r301=null;
   try{
-    await sendResendEmail(email,'Court Reminder — GÁMEZ LAW',buildLetterheadEmail(escHtml(msg)));
+    _r301=await sendResendEmail(email,'Court Reminder — GÁMEZ LAW',buildLetterheadEmail(escHtml(msg)));
     showToast('Reminder emailed to '+email);
   }catch(e){ showToast('Email failed'); return; }
   try{
@@ -24542,9 +24716,9 @@ async function sendCourtReminderEmail(email,name,msg,clientId,evIds){
       /* v243 — was commLog.unshift + saveData(); commLog is guarded, so
          saveData() skipped it and this entry never reached Firebase. */
       try{
-        await appendCommEntry(c.id,{id:uid(),type:'Email',dir:'out',date:todayStr(),ts:new Date().toISOString(),
+        await appendCommEntry(c.id,_v301Tag({id:uid(),type:'Email',dir:'out',date:todayStr(),ts:new Date().toISOString(),
           by:currentRole==='attorney'?'Mario Gámez':'Claudia',
-          body:msg, note:'Court reminder emailed to '+email});
+          body:msg, note:'Court reminder emailed to '+email},_v301Mail(_r301,email)));
       }catch(le){ console.error('v243 reminder log failed',le); showToast('⚠ Reminder SENT but NOT logged — '+((le&&le.message)||'')); }
       var ev=null;
       if(evIds){ var first=String(evIds).split(',')[0];
@@ -24771,7 +24945,7 @@ const OFFICE = {
   addr1: '816 Camaron, Suite 1.25',
   addr2: 'San Antonio, Texas 78212',
   phone: '(210) 222-0500',
-  email: 'gamezlaw4@gmail.com',
+  email: 'office@gamez.law',
   web: 'gamez.law'
 };
 const COURTHOUSE_IMG = "https://thejesus4.github.io/gamezlaw/jm_logo.png";
@@ -25016,7 +25190,7 @@ async function emailReceipt(){
   +'</div>';
   try{
     // Single send: client as primary, attorney + Claudia CC'd on the same email so copies can't fail independently
-    await sendResendEmail(c.email,'Receipt — '+c.name+' — GÁMEZ LAW',body,undefined,['gamez4@aol.com','cyvette_23@yahoo.com']);
+    var _r301=await sendResendEmail(c.email,'Receipt — '+c.name+' — GÁMEZ LAW',body,undefined,['gamez4@aol.com','cyvette_23@yahoo.com']);
     btn.textContent='✓ Sent!';
     showToast('Receipt emailed to '+c.email+' — CC sent');
     // Log the receipt — re-fetch live client by id in case a background sync
@@ -25032,7 +25206,7 @@ async function emailReceipt(){
       totalPaid:tp,
       balance:bal
     });
-    await appendCommEntry((logC&&logC.id)||(c&&c.id),{id:uid(),type:'Receipt - Email',date:todayStr(),by:currentRole==='attorney'?'Mario Gámez':'Claudia',note:'Receipt emailed to '+c.email,sentHtml:body}).catch(function(e){ console.error('comm log failed',e); try{showToast('\u26A0 Sent but NOT logged');}catch(_){} });
+    await appendCommEntry((logC&&logC.id)||(c&&c.id),_v301Tag({id:uid(),type:'Receipt - Email',date:todayStr(),by:currentRole==='attorney'?'Mario Gámez':'Claudia',note:'Receipt emailed to '+c.email,sentHtml:body},_v301Mail(_r301,c.email))).catch(function(e){ console.error('comm log failed',e); try{showToast('\u26A0 Sent but NOT logged');}catch(_){} });
     await saveData();
     setTimeout(function(){ btn.textContent=origText; btn.disabled=false; }, 3000);
   } catch(err){
@@ -25359,7 +25533,7 @@ async function sendQueueItem(clientId){
     /* v182 — the subject omitted the client name, which is why these letters
        could not be matched back to a client in the mail archive. */
     var queueSubject = 'Important Notice Regarding Your Account — ' + (item.clientName || 'Your Legal Matter');
-    await sendResendEmail(item.email,queueSubject,queueHtmlBody);
+    var _m301=_v301Mail(await sendResendEmail(item.email,queueSubject,queueHtmlBody),item.email);   /* v301 */
     await sendResendEmail('gamez4@aol.com','CC — Past Due Notice — '+item.clientName,queueHtmlBody);
     // Send to checked CC contacts
     for(var ci=0;ci<ccList.length;ci++){
@@ -25370,17 +25544,17 @@ async function sendQueueItem(clientId){
       var ccHtmlBody='<div style="font-family:Georgia,serif;max-width:580px;margin:0 auto;padding:0 24px;">'
         +'<div style="font-size:12px;color:#888;background:#f5f5f5;padding:8px 12px;border-radius:4px;margin:16px 0 0;">Courtesy copy — the original of this notice was sent to '+escHtml(item.clientName||'the client')+'.</div>'
         +'</div>'+queueHtmlBody;
-      await sendResendEmail(ccList[ci].email,'CC — Past Due Notice — '+item.clientName,ccHtmlBody);
+      _m301=_m301.concat(_v301Mail(await sendResendEmail(ccList[ci].email,'CC — Past Due Notice — '+item.clientName,ccHtmlBody),ccList[ci].email));
     }
     // Log to client comm log
     var c = getClient(clientId);
     if(c){
       var ccNames=ccList.map(function(x){return x.name;}).join(', ');
-      await appendCommEntry(clientId,{
+      await appendCommEntry(clientId,_v301Tag({
         id: uid(), date: todayStr(), ts:new Date().toISOString(), type: 'letter',
         note: 'Past-due notice sent · ' + fmtMoney(item.totalOverdue) + ' overdue · Stamp: ' + item.selectedStamp+(ccNames?' · CC: '+ccNames:''),
         by: currentRole === 'attorney' ? 'Attorney' : 'Secretary'
-      }).catch(function(e){ console.error('queue log failed',e); try{showToast('\u26A0 Sent but NOT logged');}catch(_){} });
+      },_m301)).catch(function(e){ console.error('queue log failed',e); try{showToast('\u26A0 Sent but NOT logged');}catch(_){} });
     }
     // Snooze 30 days after send so it doesn't re-appear immediately
     if(!appData.queueState) appData.queueState = {};
