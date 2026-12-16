@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GamezLaw v301 — Defense Practice Manager</title>
+<title>GamezLaw v302 — Defense Practice Manager</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -3878,7 +3878,7 @@ function _leadsKeyed(){ return !!(appData && appData.leadsKeyVersion===2); }
    URLs mean an old build never retires on its own. This fence cannot stop
    v208/v209 (they predate it), but from v212 on a build older than
    meta/minAppVersion refuses every save and says so on screen. */
-var APP_VERSION=301;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
+var APP_VERSION=302;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
 var _minAppVersionSeen=0;
 function _minAppVersionNeeded(){
   var a=Number(_minAppVersionSeen||0), b=Number((appData&&appData.minAppVersion)||0);
@@ -3908,10 +3908,16 @@ function _blockIfOutdated(){
   return true;
 }
 async function _raiseMinAppVersion(){
-  var cur=Number((appData&&appData.minAppVersion)||0);
-  if(cur>=APP_VERSION) return;
-  var ok=await metaSet('minAppVersion', APP_VERSION);
-  if(ok!==false){ appData.minAppVersion=APP_VERSION; _minAppVersionSeen=APP_VERSION; }
+  /* v302 — up only. This compared with the number in this copy's memory, so a
+     copy holding an old number could write a LOWER one over the office's. */
+  if(!_fbDb || _appOutdated()) return;
+  var r=await _fbDb.ref('gamezlaw/meta/minAppVersion').transaction(function(n){
+    if((Number(n)||0)>=APP_VERSION) return;
+    return APP_VERSION;
+  });
+  var now=Number(r&&r.snapshot&&r.snapshot.val())||0;
+  if(now){ appData.minAppVersion=now; _minAppVersionSeen=now; }
+  if(r&&r.committed) _pingMetaChanged('minAppVersion');
 }
 
 /* ══ v212 — THE STALE-WRITER ALARM ══════════════════════════════════════════
@@ -4115,8 +4121,8 @@ function _sinceLastSeenItems(since){
   var pays=[], tasks=[];
   (appData.clients||[]).forEach(function(c){
     (c&&c.payments||[]).forEach(function(p){
-      if(p && p.enteredBy==='Mario Gámez' && p.enteredAt && p.enteredAt>since){
-        pays.push({name:c.name||'', amount:Number(p.amount)||0, method:p.method||'', date:p.date||'', at:p.enteredAt});
+      if(p && (p.enteredBy==='Mario Gámez'||p.source==='claude') && p.enteredAt && p.enteredAt>since){   /* v302 — Claude's too: she copies them into the book */
+        pays.push({name:c.name||'', amount:Number(p.amount)||0, method:p.method||'', date:p.date||'', at:p.enteredAt, source:p.source||''});
       }
     });
   });
@@ -4161,7 +4167,7 @@ function _showSinceLastSeen(it){
     h+='<div style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#4ade80;margin-bottom:8px;">💵 Payments Mario entered ('+it.pays.length+')</div>';
     it.pays.forEach(function(p){
       h+='<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.08);font-size:14px;color:#e8eef7;">'
-        +'<span>'+escHtml(p.name)+'<span style="color:#8aafd4;font-size:12px;"> · '+escHtml(fmtDate(p.date))+(p.method?' · '+escHtml(p.method):'')+'</span></span>'
+        +'<span>'+escHtml(p.name)+'<span style="color:#8aafd4;font-size:12px;"> · '+escHtml(fmtDate(p.date))+(p.method?' · '+escHtml(p.method):'')+'</span>'+_v302Chip(p)+'</span>'
         +'<strong style="color:#4ade80;white-space:nowrap;">'+fmtMoney(p.amount)+'</strong></div>';
     });
     h+='<div style="text-align:right;font-size:13px;color:#4ade80;font-weight:700;padding:6px 0 16px;">Total '+fmtMoney(total)+'</div>';
@@ -9912,6 +9918,32 @@ async function archiveCompletedTasks(box){
 }
 
 
+/* ═══ v302 — PAYMENTS THROUGH CLAUDE (Mario 2026-12-16) ══════════════════════
+   Worker v218 record_payment adds ordinary p_<id> payments with source:'claude'
+   plus paidBy / caseNo / note as their own fields (desc prints on the client's
+   receipt, so none of that goes in desc). This only draws them. */
+function _v302Chip(p){
+  return (p&&p.source==='claude')?' <span title="Recorded by Mario through Claude" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.4);color:#c8b8f8;border-radius:8px;padding:0 6px;font-size:10px;font-weight:700;white-space:nowrap;">via Claude</span>':'';
+}
+function _v302Sub(p){
+  if(!p) return '';
+  var b=[];
+  if(p.paidBy) b.push('Paid by '+escHtml(String(p.paidBy)));
+  if(p.caseNo) b.push(escHtml(String(p.caseNo)));
+  if(p.note) b.push(escHtml(String(p.note)));
+  return b.length?'<div style="font-size:11px;color:#8aafd4;margin-top:2px;word-break:break-word;">'+b.join(' · ')+'</div>':'';
+}
+/* Edit Payment: every method Record Payment offers, plus whatever is stored.
+   A stored method that was not in the list used to come up as Cash, and Save
+   wrote Cash. */
+function _v302Methods(cur){
+  cur=String(cur==null?'':cur);
+  var L=['Cash','Check','Credit Card','Zelle','Venmo','Wire Transfer',"Cashier's Check",'Money Order','PayPal','Square','Other'];
+  if(L.indexOf(cur)===-1) L.unshift(cur);
+  return L.map(function(m){ return '<option value="'+escAttr(m)+'"'+(m===cur?' selected':'')+'>'+(m?escHtml(m):'— not recorded —')+'</option>'; }).join('');
+}
+/* ═══ end v302 ═══ */
+
 function openEditPayment(clientId, paymentId){
   var c=getClient(parseInt(clientId)||clientId); if(!c) return;
   var p=(c.payments||[]).find(function(x){ return String(x.id)===String(paymentId); }); if(!p) return;
@@ -9925,7 +9957,7 @@ function openEditPayment(clientId, paymentId){
     +'<input id="ep-date" type="date" value="'+_isoDate(p.date)+'" style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);border-radius:6px;padding:8px 12px;font-size:14px;color:#fff;"></div>'
     +'<div><label style="font-size:11px;color:#4a9edd;display:block;margin-bottom:4px;">Payment Method</label>'
     +'<select id="ep-method" style="width:100%;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);border-radius:6px;padding:8px 12px;font-size:13px;color:#fff;">'
-    +['Cash','Credit Card','Zelle','Check','Money Order','PayPal','Square','Other'].map(function(m){ return '<option'+(p.method===m?' selected':'')+'>'+m+'</option>'; }).join('')
+    +_v302Methods(p.method)
     +'</select></div></div>';
   document.getElementById('modal-footer').innerHTML=
     '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>'
@@ -11420,7 +11452,7 @@ function renderClientDetail(id){
             <button onclick="generateReceipt(${id})" style="background:transparent;color:#4db8ff;border:1px solid rgba(77,184,255,0.35);border-radius:8px;padding:8px 14px;font-size:12px;font-weight:600;cursor:pointer;">🧾 Receipt</button>
           </div>
         </div>
-        ${(c.payments||[]).length?'<div style="font-size:10px;color:#4db8ff;text-transform:uppercase;letter-spacing:1px;padding:4px 20px 2px;">Recent Payments</div>'+[...(c.payments||[])].sort((a,b)=>b.date.localeCompare(a.date)).map(p=>'<div class="pmt-row" data-cid="'+id+'" data-pid="'+p.id+'" style="display:flex;align-items:center;gap:5px;padding:5px 20px;border-bottom:1px solid rgba(249,115,22,0.1);font-size:12px;">'+'<div style="flex:1;color:#4a9edd;">'+fmtDate(p.date)+(p.method?' · '+escHtml(p.method):'')+'</div>'+'<div style="color:#4ade80;font-weight:600;margin-right:4px;">+'+fmtMoney(p.amount)+'</div>'+'<span class="pmt-edit-btn" style="cursor:pointer;font-size:11px;padding:2px 6px;border-radius:4px;border:1px solid rgba(74,158,221,0.3);color:#4a9edd;">✏️</span>'+'<span class="pmt-del-btn" style="cursor:pointer;font-size:11px;padding:2px 6px;border-radius:4px;border:1px solid rgba(248,113,113,0.3);color:#f87171;">✕</span>'+'</div>').join(''):''}\n
+        ${(c.payments||[]).length?'<div style="font-size:10px;color:#4db8ff;text-transform:uppercase;letter-spacing:1px;padding:4px 20px 2px;">Recent Payments</div>'+[...(c.payments||[])].sort((a,b)=>b.date.localeCompare(a.date)).map(p=>'<div class="pmt-row" data-cid="'+id+'" data-pid="'+p.id+'" style="display:flex;align-items:center;gap:5px;padding:5px 20px;border-bottom:1px solid rgba(249,115,22,0.1);font-size:12px;">'+'<div style="flex:1;color:#4a9edd;">'+fmtDate(p.date)+(p.method?' · '+escHtml(p.method):'')+_v302Chip(p)+_v302Sub(p)+'</div>'+'<div style="color:#4ade80;font-weight:600;margin-right:4px;">+'+fmtMoney(p.amount)+'</div>'+'<span class="pmt-edit-btn" style="cursor:pointer;font-size:11px;padding:2px 6px;border-radius:4px;border:1px solid rgba(74,158,221,0.3);color:#4a9edd;">✏️</span>'+'<span class="pmt-del-btn" style="cursor:pointer;font-size:11px;padding:2px 6px;border-radius:4px;border:1px solid rgba(248,113,113,0.3);color:#f87171;">✕</span>'+'</div>').join(''):''}\n
         ${bal!==0?'<div style="padding:10px 20px;background:#000000;display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--border);"><span style="font-size:13px;font-weight:500;color:var(--text);">Balance Due</span><span style="font-family:\'DM Serif Display\',serif;font-size:18px;color:'+(bal>0?'var(--danger)':'var(--success))') +';">'+(bal>0?fmtMoney(bal):'Credit '+fmtMoney(Math.abs(bal)))+'</span></div>':'<div style="padding:10px 20px;background:'+(tc>0?'var(--success-light)':'rgba(255,255,255,0.03)')+';display:flex;justify-content:center;align-items:center;gap:8px;border-top:1px solid var(--border);"><span style="color:'+(tc>0?'var(--success)':'#7a9cc0')+';font-size:13px;font-weight:500;">'+(tc>0?'✓ Paid in Full':'No charges yet')+'</span></div>'}
       </div>
       <!-- TAB: PAYMENT PLAN -->
@@ -11489,7 +11521,7 @@ function renderClientDetail(id){
         </div>
         ${(c.payments||[]).length?[...(c.payments)].sort((a,b)=>b.date.localeCompare(a.date)).map(p=>`
           <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 20px;border-bottom:1px solid rgba(249,115,22,0.1);">
-            <div style="font-size:12px;color:#4a9edd;">${fmtDate(p.date)}${p.method?' <span style="opacity:0.6;">· '+escHtml(p.method)+'</span>':''}</div>
+            <div style="font-size:12px;color:#4a9edd;min-width:0;">${fmtDate(p.date)}${p.method?' <span style="opacity:0.6;">· '+escHtml(p.method)+'</span>':''}${_v302Chip(p)}${_v302Sub(p)}</div>
             <div style="display:flex;align-items:center;gap:8px;">
               <span style="font-family:'DM Serif Display',serif;font-size:14px;color:#4ade80;">+${fmtMoney(p.amount)}</span>
               <span class="del-icon" onclick="confirmDelete('payment',${id},${p.id})" title="Delete">✕</span>
@@ -14326,7 +14358,7 @@ function renderAllClientsTab(el){
     html+='<div id="fin-detail-'+c.id+'" style="display:none;border-top:1px solid rgba(249,115,22,0.2);padding:14px 18px;">';
     html+='<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px;"><div style="background:rgba(77,184,255,0.06);border-radius:7px;padding:8px 10px;text-align:center;"><div style="font-size:10px;color:#4a9edd;text-transform:uppercase;letter-spacing:1px;">Charged</div><div style="font-size:15px;font-weight:700;color:#c8e8ff;">'+fmtMoney(tc)+'</div></div><div style="background:rgba(74,222,128,0.06);border-radius:7px;padding:8px 10px;text-align:center;"><div style="font-size:10px;color:#4ade80;text-transform:uppercase;letter-spacing:1px;">Paid</div><div style="font-size:15px;font-weight:700;color:#4ade80;">'+fmtMoney(tp)+'</div></div><div style="background:rgba('+(pd>0?'248,113,113':'74,222,128')+',0.06);border-radius:7px;padding:8px 10px;text-align:center;"><div style="font-size:10px;color:'+balColor+';text-transform:uppercase;letter-spacing:1px;">'+(pd>0?'Past Due':'Clear')+'</div><div style="font-size:15px;font-weight:700;color:'+balColor+';">'+balLabel+'</div></div></div>';
     if(c.charges&&c.charges.length){html+='<div style="font-size:10px;color:#4db8ff;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px;">Charges</div>';c.charges.forEach(function(ch){html+='<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(249,115,22,0.08);font-size:13px;"><span style="color:#c8e8ff;">'+escHtml(ch.desc||'Charge')+'<span style="color:#4a9edd;font-size:11px;margin-left:8px;">'+fmtDate(ch.date)+'</span></span><span style="color:#7dd3fc;font-weight:600;">'+fmtMoney(ch.amount)+'</span></div>';});}
-    if(c.payments&&c.payments.length){html+='<div style="font-size:10px;color:#4ade80;text-transform:uppercase;letter-spacing:1px;margin:10px 0 5px;">Payments</div>';var sp=[].concat(c.payments).sort(function(a,b){return b.date.localeCompare(a.date);});sp.forEach(function(p){html+='<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(249,115,22,0.08);font-size:12px;"><span style="color:#4a9edd;">'+fmtDate(p.date)+(p.method?' · '+escHtml(p.method):'')+'</span><span style="color:#4ade80;font-weight:700;">+'+fmtMoney(p.amount)+'</span></div>';});}
+    if(c.payments&&c.payments.length){html+='<div style="font-size:10px;color:#4ade80;text-transform:uppercase;letter-spacing:1px;margin:10px 0 5px;">Payments</div>';var sp=[].concat(c.payments).sort(function(a,b){return b.date.localeCompare(a.date);});sp.forEach(function(p){html+='<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(249,115,22,0.08);font-size:12px;"><span style="color:#4a9edd;">'+fmtDate(p.date)+(p.method?' · '+escHtml(p.method):'')+_v302Chip(p)+_v302Sub(p)+'</span><span style="color:#4ade80;font-weight:700;">+'+fmtMoney(p.amount)+'</span></div>';});}
     if(!(c.charges&&c.charges.length)&&!(c.payments&&c.payments.length)) html+='<div style="font-size:13px;color:#4a9edd;padding:6px 0;">No financial records yet</div>';
     html+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;"><button onclick="event.stopPropagation();openModal(\'add-payment\','+c.id+')" class="btn btn-success btn-sm" style="font-size:11px;">+ Payment</button><button onclick="event.stopPropagation();showView(\x27client-detail\x27,'+c.id+')" class="btn btn-ghost btn-sm" style="font-size:11px;">View Profile →</button></div></div></div>';
   });
@@ -14370,9 +14402,9 @@ function renderFinance(){
 
   document.getElementById('finance-tbody').innerHTML=rows.length?rows.map((r,i)=>`
     <tr onclick="showView('client-detail',${r.clientId})" style="cursor:pointer;">
-      <td style="font-weight:500;">${r.clientName}</td>
+      <td style="font-weight:500;">${escHtml(r.clientName)}</td>
       <td>${r.kind==='charge'?`<span class="badge badge-blue">Charge</span>`:`<span class="badge badge-green">Payment</span>`}</td>
-      <td>${r.desc}${r.method?` <span style="font-size:11px;color:#4a9edd;">· ${r.method}</span>`:''}</td>
+      <td>${escHtml(r.desc||'')}${r.method?' <span style="font-size:11px;color:#4a9edd;">· '+escHtml(r.method)+'</span>':''}${_v302Chip(r)}</td>
       <td style="color:#4a9edd;font-size:12px;" class="no-wrap">${fmtDate(r.date)}</td>
       <td class="mono" style="color:${r.kind==='charge'?'var(--gold-light)':'var(--success)'};">${r.kind==='payment'?'+ ':''}${fmtMoney(r.amount)}</td>
       <td class="mono" style="color:${r.running>0?'var(--danger)':r.running<0?'var(--info)':'var(--success)'};">${r.running>0?fmtMoney(r.running):r.running<0?'Credit '+fmtMoney(Math.abs(r.running)):'✓ Paid'}</td>
@@ -16469,7 +16501,10 @@ var WHATSNEW_VERSIONS=[   /* future builds append {v:NNN, items:['...']} */
   'New <b>Sort</b> box next to the filter: <b>Newest first</b>, <b>Needs action first</b> (Archive and Follow up on top) or <b>Next court date</b>. Each device remembers its own pick.']},
  {v:299, items:['<b>Last follow-up on a lead now counts the texts you send</b>, from the app or from your phone. The box says <b>text</b> when that was the last thing. A text the lead sends you does not count.']},
  {v:301, items:['<b>The app now tells you when an email didn\u2019t reach someone.</b> Look for \u2713 Delivered or \u26A0 Not delivered under each email in the Communication Log, and a line on the Dashboard when one bounced. Emails sent before this update show no mark.',
-  'You can also <b>edit the subject</b> before you send a letter. \u201cClient letter\u201d and \u201cDRAFT\u201d come off by themselves.']}
+  'You can also <b>edit the subject</b> before you send a letter. \u201cClient letter\u201d and \u201cDRAFT\u201d come off by themselves.']},
+ {v:302, items:['<b>Payments can now be recorded through Claude.</b> Mario tells Claude what came in and says yes to a preview. They show on the Accounting card with a purple <b>via Claude</b> tag, with who paid, the case and any note underneath.',
+  '<b>Claudia:</b> those payments are also in your \u201cSince you were last here\u201d list, for the handwritten book.',
+  '<b>Edit Payment</b> now has Venmo, Wire Transfer and Cashier\u2019s Check, and it keeps the method that was there.']}
 ];
 /* v261 — tap a NEW dot and it explains itself. One line each, same words as
    the card. The dot never opens the feature underneath. */
@@ -16486,7 +16521,7 @@ var WHATSNEW_TIPS={
  texts:{t:'Texts', x:'Texting a client lets you pick which number, and each number can say whose it is.'},
  leads:{t:'Leads', x:'Each lead is its own card now. The three boxes show how old the lead is, the last follow-up, and the next court date (amber when it is within a week). Tap a card for the phone number, notes and call history. A lead that already has an attorney shows an Archive button. The line under the charge says whether an attorney is retained or court-appointed, when that was checked, and whether a criminal history workup has been done. Each card now leads with one answer: ARCHIVE, FOLLOW UP, UP TO DATE or NOT CHECKED, The list is newest first. Use Sort to put the ones that need a decision first, or the soonest court date. Last follow-up counts the texts you send.'},
  office:{t:'Office messages', x:'The message button for Mario and Claudia moved to the front of the menu. Leads now sits next to Dashboard, and Finances moved to the right. Client texts are still at the far right.'},
- acct:{t:'Accounting', x:'Add Charge tells you what is missing and accepts 2,500 or $2,500. On a flat-fee file it offers to add the flat fee too. The Payment Plan screen keeps what you type, shows a running total, and Monthly lands on the same day every month. Payment request emails show what is past due in red, not the whole balance.'},
+ acct:{t:'Accounting', x:'A purple via Claude tag means Mario recorded that payment through Claude; who paid, the case and any note are underneath. Edit Payment now has every payment method. Add Charge tells you what is missing and accepts 2,500 or $2,500. On a flat-fee file it offers to add the flat fee too. The Payment Plan screen keeps what you type, shows a running total, and Monthly lands on the same day every month. Payment request emails show what is past due in red, not the whole balance.'},
  tasks:{t:'Tasks', x:'A new task for Claudia pops up on her screen until she taps Got it or Done. Mario sees Not seen yet, Seen or Done on each one. Urgent tasks show first in red. Hiring a client adds a \u201cFile notice of appearance\u201d task automatically.'},
  results:{t:'Test result', x:'The number is boxed so it stands out: green under 0.08, amber from 0.08, red at 0.15 or more. On drug cases the substance and weight are boxed the same way under the charge.'},
  glance:{t:'At a glance', x:'Range of punishment for the Class / Degree, a 3g chip on listed offenses, probation from the judge and from a jury, and key points. General rules, before enhancements. Set 3g and key points in Edit Case.'},
@@ -16495,7 +16530,7 @@ var WHATSNEW_TIPS={
  livecases:{t:'Confirm status', x:'Pending cases with no court date ahead and none in the last six months. They are left out of the checks until Mario taps Still pending or sets the disposition. Files with no pending case no longer show in the checks at all.'},
  prevcases:{t:'Previous cases', x:'Closed, dismissed and resolved cases fold under this line so the card shows the open case. Tap to see them. History opens the old case.'}
 };
-var WHATSNEW_KEY_SINCE={leads:299,office:282,acct:282,prevcases:282,tasks:286,results:287,glance:289,axon:291,evalbehind:292,livecases:293,lastdone:297,emailstatus:301};   /* v283 re-arms Leads */   /* v282 — see _v260DotOn */
+var WHATSNEW_KEY_SINCE={leads:299,office:282,acct:302,prevcases:282,tasks:286,results:287,glance:289,axon:291,evalbehind:292,livecases:293,lastdone:297,emailstatus:301};   /* v283 re-arms Leads */   /* v282 — see _v260DotOn */
 function _v261TipClose(){ var ov=document.getElementById('v261-tip'); if(ov) ov.remove(); }
 function _v261Tip(k){
   var tip=WHATSNEW_TIPS[k]; if(!tip) return;
