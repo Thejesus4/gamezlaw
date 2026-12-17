@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GamezLaw v302 — Defense Practice Manager</title>
+<title>GamezLaw v303 — Defense Practice Manager</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -3232,7 +3232,7 @@ async function cloudSet(data){
       /* v209 — see GUARDED_META_COLLS. The Worker writes children into these;
          a bulk save carrying a stale snapshot of the parent deletes whatever
          arrived since the last read. */
-      if(GUARDED_META_COLLS.indexOf(k)!==-1) return;
+      if(GUARDED_META_COLLS.indexOf(k)!==-1 || _v303WorkerOnly(k)) return;
       /* v223 — once tasks are keyed, each one is written at its own path by
          _taskSave(). A bulk save would turn the keyed node back into a 0..n
          array and drop any task Claude or the other person added since this
@@ -3745,6 +3745,14 @@ var GUARDED_CLIENT_COLLS = ['commLog','payments','charges','events','claudeDocs'
    exists to fix. ANY new Worker-written meta collection belongs on this list. */
 var GUARDED_META_COLLS = ['inboundUnmatched','outboundUnfiled','leadMessages','lastOutboundByPhone','secretaryLastSeen','caseFilePing','smsStatus','emailStatus'];   /* v301 — emailStatus: Resend delivery results, Worker v216 writes it */   /* v274 — smsStatus: Twilio delivery results, Worker v208 writes it */   /* v235 — caseFilePing: written only by its own .set() */   /* v223 — secretaryLastSeen */
 
+/* v303 — the Worker's one-time confirm tokens for Claude's tools
+   (meta/claudeCaseStatusTokens and any sibling claude…Tokens node). The app
+   never uses them, but cloudGet() loads every meta key, so a bulk save wrote
+   this device's old copy back — a token the Worker had already used up could
+   reappear. Matched by name pattern so the next token node is covered without
+   a new build. */
+function _v303WorkerOnly(k){ return /^claude[A-Za-z0-9]*Tokens$/.test(String(k)); }
+
 /* ══ v223 — TASKS, ONE AT A TIME ═══════════════════════════════════════════
    Until now every task change rewrote the WHOLE list (metaSet → .set()). Two
    people ticking tasks at once could overwrite each other, and with Claude
@@ -3878,7 +3886,7 @@ function _leadsKeyed(){ return !!(appData && appData.leadsKeyVersion===2); }
    URLs mean an old build never retires on its own. This fence cannot stop
    v208/v209 (they predate it), but from v212 on a build older than
    meta/minAppVersion refuses every save and says so on screen. */
-var APP_VERSION=302;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
+var APP_VERSION=303;   /* ⚠️ bump with the <title> on every build — R13 checks they match (v239: it did not run for v236-v238) */
 var _minAppVersionSeen=0;
 function _minAppVersionNeeded(){
   var a=Number(_minAppVersionSeen||0), b=Number((appData&&appData.minAppVersion)||0);
@@ -7827,7 +7835,7 @@ async function importData(event){
   });
   var metaPlan=[], metaSkipped=[];
   Object.keys(data).forEach(function(k){
-    if(_IMPORT_SKIP_META.indexOf(k)!==-1 || GUARDED_META_COLLS.indexOf(k)!==-1) return;
+    if(_IMPORT_SKIP_META.indexOf(k)!==-1 || GUARDED_META_COLLS.indexOf(k)!==-1 || _v303WorkerOnly(k)) return;
     var v=data[k];
     if(v==null || typeof v!=='object') return;   /* scalars (courts dir version etc.) stay as they are */
     var isTaskOrLead=(k==='attorneyTasks'||k==='secretaryTasks'||k==='leads');
